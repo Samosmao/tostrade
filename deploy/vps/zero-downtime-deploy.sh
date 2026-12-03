@@ -6,6 +6,7 @@ STANDBY_DIR="/opt/goldvision-ai-b"
 NODE_BIN="/opt/goldvision-node24/bin"
 MAIN_HEALTH="http://127.0.0.1:3045/api/health"
 STANDBY_HEALTH="http://127.0.0.1:3046/api/health"
+QA_DB_URL="postgresql://goldvision_test:test@127.0.0.1:55427/goldvision_qa?schema=qa_unit"
 
 wait_health() {
   local url="$1"
@@ -23,14 +24,13 @@ wait_health() {
   return 1
 }
 
-echo "[deploy] === Starting Zero-Downtime Rolling Deploy ==="
-wait_health "$STANDBY_HEALTH" "standby (:3046)" || echo "[deploy] WARNING: standby not healthy before deploy; continuing carefully"
+echo "[deploy] === Starting CI + Zero-Downtime Rolling Deploy ==="
+wait_health "$STANDBY_HEALTH" "standby (:3046)" || echo "[deploy] WARNING: standby not healthy before deploy; continuing"
 
 PREV_SHA=$(sudo -n -u goldvision git -C "$APP_DIR" rev-parse HEAD)
 PREV_LOCK_HASH=$(sha256sum "$APP_DIR/package-lock.json" | awk '{print $1}')
 echo "[deploy] Previous commit: $PREV_SHA"
 
-# Pull latest main cleanly
 sudo -n -u goldvision git -C "$APP_DIR" fetch origin main
 sudo -n -u goldvision git -C "$APP_DIR" reset --hard origin/main
 NEW_SHA=$(sudo -n -u goldvision git -C "$APP_DIR" rev-parse HEAD)
@@ -38,7 +38,7 @@ NEW_LOCK_HASH=$(sha256sum "$APP_DIR/package-lock.json" | awk '{print $1}')
 echo "[deploy] Target commit:   $NEW_SHA"
 
 rollback() {
-  echo "[deploy] !!! ROLLING BACK to $PREV_SHA !!!"
+  echo "[deploy] !!! CI/DEPLOY FAILED — ROLLING BACK to $PREV_SHA !!!"
   sudo -n -u goldvision git -C "$APP_DIR" reset --hard "$PREV_SHA"
   sudo -n -u goldvision env PATH="$NODE_BIN:/usr/local/bin:/usr/bin:/bin" bash -c "cd $APP_DIR && npx prisma generate && npm run build"
   sudo -n systemctl restart goldvision-ai.service
@@ -46,22 +46,27 @@ rollback() {
   exit 1
 }
 
-# Install dependencies only if package-lock.json changed
+# 1. Install dependencies if package-lock.json changed
 if [ "$PREV_LOCK_HASH" != "$NEW_LOCK_HASH" ]; then
   echo "[deploy] package-lock.json changed -> running npm ci"
   sudo -n -u goldvision env PATH="$NODE_BIN:/usr/local/bin:/usr/bin:/bin" bash -c "cd $APP_DIR && npm ci" || rollback
 fi
 
-# Generate Prisma client & build Next.js production bundle
-echo "[deploy] Building production bundle..."
-sudo -n -u goldvision env PATH="$NODE_BIN:/usr/local/bin:/usr/bin:/bin" bash -c "cd $APP_DIR && npx prisma generate && npm run build" || rollback
+# 2. CI Gate: Prisma generate + Unit tests + Typecheck (aborts & rolls back before touching live service)
+echo "[deploy] Running CI checks (prisma generate + unit tests + typecheck)..."
+sudo -n -u goldvision env PATH="$NODE_BIN:/usr/local/bin:/usr/bin:/bin" DATABASE_URL="$QA_DB_URL" bash -c \
+  "cd $APP_DIR && npx prisma generate && npx vitest run src/tests/balanced-scalp-m5.test.ts src/tests/intelligent-xau-demo.test.ts src/tests/score-balanced.net.test.ts && npm run typecheck" || rollback
 
-# Restart main service while standby (:3046) serves traffic -> ZERO DOWNTIME
+# 3. Build production bundle
+echo "[deploy] Building Next.js production bundle..."
+sudo -n -u goldvision env PATH="$NODE_BIN:/usr/local/bin:/usr/bin:/bin" bash -c "cd $APP_DIR && npm run build" || rollback
+
+# 4. Restart main (:3045) while standby (:3046) serves live traffic -> ZERO DOWNTIME
 echo "[deploy] Restarting main service (goldvision-ai.service)..."
 sudo -n systemctl restart goldvision-ai.service
 wait_health "$MAIN_HEALTH" "main (:3045)" || rollback
 
-# Sync standby directory from main and restart standby so both copies run identical code
+# 5. Sync standby (:3046) from main and restart standby
 if [ -d "$STANDBY_DIR" ]; then
   echo "[deploy] Syncing standby copy ($STANDBY_DIR)..."
   sudo -n -u goldvision rsync -a --delete \
