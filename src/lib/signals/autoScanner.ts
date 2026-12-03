@@ -662,7 +662,7 @@ async function scanSymbol(symbol: DeskSymbol): Promise<void> {
   // Switched off by the super admin: running signals above are still scored, but nothing new is looked for.
   if (!(await isSymbolEnabled(symbol))) { state.notes.set(symbol, 'Switched off in the admin panel.'); return; }
   // Gold follows the trend score engine as it was replayed, which has no news pause (owner's choice, 25 Nov 2026).
-  if (DESK_SYMBOLS[symbol].newsFilter && symbol !== DEFAULT_SYMBOL) {
+  if (DESK_SYMBOLS[symbol].newsFilter) {
     const hold = findNewsHold(await calendar(), Math.floor(Date.now() / 1000));
     if (hold) { state.notes.set(symbol, holdMessage(DESK_SYMBOLS[symbol].code, hold)); return; }
   }
