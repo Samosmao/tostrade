@@ -1,0 +1,905 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  USER
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+enum ManagedProviderId {
+  GROQ
+  TWELVE_DATA
+  SECONDARY_MARKET
+  TERTIARY_MARKET
+}
+
+model User {
+  id                   String        @id @default(cuid())
+  fullName             String
+  email                String        @unique
+  passwordHash         String
+  role                 UserRole      @default(USER)
+  status               AccountStatus @default(ACTIVE)
+  mfaEnabled           Boolean       @default(false)
+  mfaSecretEncrypted   String?
+  mfaRecoveryCodesHash String?
+  aiQuotaOverride      Int?
+  aiAccessAllowed      Boolean       @default(true)
+  /// Auto trade grant from the super admin: NONE, DEMO (demo accounts) or LIVE (demo and real accounts).
+  autoTradeAccess      String        @default("NONE")
+  /// Largest lot the desk may send for this member, and the day's loss (percent of equity) that pauses new trades.
+  autoTradeMaxLot      Float         @default(0.05)
+  autoTradeDailyLossPct Float        @default(3)
+  failedLoginAttempts  Int           @default(0)
+  lockedUntil          DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  lastLoginAt          DateTime?
+  lastActivityAt       DateTime?
+
+  sessions            Session[]
+  loginHistory        LoginHistory[]
+  passwordResetTokens PasswordResetToken[]
+  auditLogs           AuditLog[]
+  aiUsageRecords      AIUsageRecord[]
+  tradingAccounts     TradingAccount[]
+  riskProfiles        RiskProfile[]
+  strategies          Strategy[]
+  tradingBots         TradingBot[]
+  orders              Order[]
+  journalEntries      TradeJournalEntry[]
+  drawings            UserDrawing[]
+  exnessTradeLink     ExnessTradeLink?
+  pushSubscriptions   PushSubscription[]
+
+  @@index([role, status])
+  @@index([email])
+}
+
+model Session {
+  id                  String    @id @default(cuid())
+  tokenHash           String    @unique
+  userId              String
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipAddress           String?
+  userAgent           String?
+  mfaVerified         Boolean   @default(false)
+  lastAuthenticatedAt DateTime  @default(now())
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  createdAt           DateTime  @default(now())
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model LoginHistory {
+  id             String   @id @default(cuid())
+  userId         String?
+  user           User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  emailAttempted String
+  success        Boolean
+  failureReason  String?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+model PasswordResetToken {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash       String    @unique
+  expiresAt       DateTime
+  usedAt          DateTime?
+  createdByUserId String?
+  createdAt       DateTime  @default(now())
+
+  @@index([userId, expiresAt])
+}
+
+model ProviderSecret {
+  id                String            @id @default(cuid())
+  provider          ManagedProviderId @unique
+  encryptedValue    String
+  encryptionVersion Int               @default(1)
+  lastFour          String
+  enabled           Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  lastTestedAt      DateTime?
+  lastTestStatus    String            @default("UNTESTED")
+  lastSuccessfulAt  DateTime?
+  lastError         String?
+}
+
+model ProviderConfiguration {
+  id                 String            @id @default(cuid())
+  provider           ManagedProviderId @unique
+  displayName        String
+  baseUrl            String?
+  enabled            Boolean           @default(true)
+  priority           Int               @default(1)
+  cacheTtlSeconds    Int               @default(30)
+  rateLimitPerMinute Int               @default(8)
+  cooldownSeconds    Int               @default(60)
+  allowEnvFallback   Boolean           @default(true)
+  requestCountTotal  Int               @default(0)
+  errorCountTotal    Int               @default(0)
+  lastSuccessAt      DateTime?
+  lastErrorAt        DateTime?
+  lastErrorMessage   String?
+  updatedAt          DateTime          @updatedAt
+}
+
+model AIConfiguration {
+  id                       String   @id @default("default")
+  modelId                  String   @default("llama-3.3-70b-versatile")
+  baseUrl                  String   @default("https://api.groq.com/openai/v1")
+  aiEnabled                Boolean  @default(true)
+  maxOutputTokens          Int      @default(1200)
+  temperature              Float    @default(0.15)
+  dailyRequestLimitPerUser Int      @default(25)
+  allowUserRoleAiAccess    Boolean  @default(true)
+  allowAdminRoleAiAccess   Boolean  @default(true)
+  allowEnvKeyFallback      Boolean  @default(true)
+  defaultLanguage          String   @default("en")
+  timeoutMs                Int      @default(12000)
+  errorHandlingMode        String   @default("DETERMINISTIC_FALLBACK")
+  updatedAt                DateTime @updatedAt
+}
+
+model SystemSetting {
+  id                         String   @id @default("default")
+  applicationName            String   @default("GoldVision AI")
+  defaultLanguage            String   @default("en")
+  defaultTheme               String   @default("light")
+  defaultTimeframe           String   @default("M15")
+  registrationEnabled        Boolean  @default(false)
+  aiAnalysisEnabled          Boolean  @default(true)
+  maintenanceMode            Boolean  @default(false)
+  defaultStrategyId          String   @default("preset-ema-trend")
+  /// Markets the super admin has switched on, comma separated.
+  enabledSymbols             String   @default("XAU/USD,BTC/USD")
+  /// Per market: which strategies the scanner runs and how many must agree. JSON; empty means all, four.
+  symbolStrategiesJson       String   @default("{}")
+  providerRefreshPolicy      String   @default("INTERVAL_AND_MANUAL")
+  strictLiveOnlyMode         Boolean  @default(false)
+  autoFallbackEnabled        Boolean  @default(true)
+  maxUserAiRequestsPerDay    Int      @default(25)
+  signalHistoryRetentionDays Int      @default(90)
+  requireAdminMfaInProd      Boolean  @default(false)
+  bootstrapCompleted         Boolean  @default(false)
+  updatedAt                  DateTime @updatedAt
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorUserId  String?
+  actorUser    User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorEmail   String?
+  actorRole    String?
+  action       String
+  resource     String
+  resourceId   String?
+  outcome      String
+  requestId    String
+  ipAddress    String?
+  metadataJson String?
+  createdAt    DateTime @default(now())
+
+  @@index([action, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([createdAt])
+}
+
+model AIUsageRecord {
+  id              String   @id @default(cuid())
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  timeframe       String
+  strategyId      String
+  modelUsed       String
+  usedLiveGroqApi Boolean
+  success         Boolean
+  latencyMs       Int
+  errorMessage    String?
+  createdAt       DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+
+// ============================================================================
+// GOLDVISION AI â€” TRADERFRAME / TRADEFRAME PLATFORM EXTENSION (ADDITIVE)
+// ============================================================================
+
+enum TradingAccountMode {
+  DEMO
+  LIVE
+}
+
+enum BridgeHostType {
+  WINDOWS_VPS
+  WINDOWS_PC
+}
+
+enum ExecutionMode {
+  MANUAL
+  AUTO
+}
+
+enum BotStatus {
+  STOPPED
+  RUNNING
+  PAUSED
+  KILLED
+}
+
+enum SignalDecision {
+  BUY
+  SELL
+  WAIT
+}
+
+enum SignalStatus {
+  GENERATED
+  VALIDATED
+  REJECTED
+  EXPIRED
+}
+
+enum OrderSide {
+  BUY
+  SELL
+}
+
+enum OrderType {
+  MARKET
+  LIMIT
+  STOP
+}
+
+enum ApprovalStatus {
+  PENDING_APPROVAL
+  APPROVED
+  AUTO_APPROVED
+  REJECTED
+}
+
+enum ExecutionStatus {
+  QUEUED
+  SENT_TO_BRIDGE
+  FILLED
+  PARTIAL
+  CANCELLED
+  FAILED
+}
+
+enum PositionStatus {
+  OPEN
+  CLOSED
+}
+
+enum EconomicImpact {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+model TradingAccount {
+  id                   String             @id @default(cuid())
+  userId               String
+  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  broker               String             @default("MT5")
+  accountNumber        String
+  serverName           String
+  accountMode          TradingAccountMode @default(DEMO)
+  liveExecutionEnabled Boolean            @default(false)
+  currency             String             @default("USD")
+  balance              Float              @default(10000)
+  equity               Float              @default(10000)
+  margin               Float              @default(0)
+  freeMargin           Float              @default(10000)
+  leverage             Int                @default(100)
+  contractSize         Float              @default(100)
+  volumeMin            Float              @default(0.01)
+  volumeMax            Float              @default(100)
+  volumeStep           Float              @default(0.01)
+  isActive             Boolean            @default(true)
+  activeBridgeHostId   String?
+  lastSyncedAt         DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  bridgeHosts     BridgeHost[]
+  heartbeats      BridgeHeartbeat[]
+  tradingBots     TradingBot[]
+  orders          Order[]
+  positions       Position[]
+  executionEvents ExecutionEvent[]
+
+  @@unique([broker, accountNumber, serverName])
+  @@index([userId, accountMode])
+}
+
+model BridgeHost {
+  id                String         @id @default(cuid())
+  accountId         String
+  account           TradingAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name              String
+  hostType          BridgeHostType
+  tokenHash         String         @unique
+  hmacSecretEnc     String
+  isActive          Boolean        @default(true)
+  lastSeenAt        DateTime?
+  lastTerminalBuild String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([accountId, isActive])
+}
+
+model BridgeHeartbeat {
+  id            String             @id @default(cuid())
+  accountId     String
+  account       TradingAccount     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  bridgeHostId  String?
+  bridgeVersion String
+  terminalBuild String?
+  accountMode   TradingAccountMode @default(DEMO)
+  bid           Float
+  ask           Float
+  spreadPoints  Float
+  latencyMs     Int?
+  createdAt     DateTime           @default(now())
+
+  @@index([accountId, createdAt])
+}
+
+model RiskProfile {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String
+  riskPerTradePct    Float    @default(0.5)
+  maxDailyLossPct    Float    @default(2.0)
+  maxDrawdownPct     Float    @default(5.0)
+  maxOpenPositions   Int      @default(2)
+  maxSpreadPoints    Float    @default(45)
+  maxSlippagePoints  Float    @default(20)
+  minRiskReward      Float    @default(1.5)
+  killSwitchActive   Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  tradingBots TradingBot[]
+
+  @@index([userId])
+}
+
+model Strategy {
+  id              String            @id @default(cuid())
+  userId          String
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  description     String
+  symbol          String            @default("XAUUSD")
+  isBuiltIn       Boolean           @default(false)
+  activeVersionId String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  versions StrategyVersion[]
+
+  @@index([userId])
+}
+
+model StrategyVersion {
+  id            String   @id @default(cuid())
+  strategyId    String
+  strategy      Strategy @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+  versionNumber Int
+  configJson    String
+  aiPrompt      String?
+  changeSummary String?
+  createdAt     DateTime @default(now())
+
+  tradingBots  TradingBot[]
+  signals      Signal[]
+  backtestRuns BacktestRun[]
+
+  @@unique([strategyId, versionNumber])
+}
+
+model TradingBot {
+  id                   String          @id @default(cuid())
+  userId               String
+  user                 User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId            String
+  account              TradingAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  strategyVersionId    String
+  strategyVersion      StrategyVersion @relation(fields: [strategyVersionId], references: [id])
+  riskProfileId        String
+  riskProfile          RiskProfile     @relation(fields: [riskProfileId], references: [id])
+  name                 String
+  symbol               String          @default("XAUUSD")
+  executionMode        ExecutionMode   @default(MANUAL)
+  status               BotStatus       @default(STOPPED)
+  timeframesJson       String          @default("[\"M5\",\"M15\",\"H1\"]")
+  newsFilterEnabled    Boolean         @default(true)
+  autoExecutionConsent Boolean         @default(false)
+  autoConsentAt        DateTime?
+  lastEvaluatedAt      DateTime?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  analyses MarketAnalysis[]
+  signals  Signal[]
+  orders   Order[]
+
+  @@index([userId, status])
+  @@index([accountId])
+}
+
+model CandleCache {
+  id        String   @id @default(cuid())
+  symbol    String   @default("XAUUSD")
+  timeframe String
+  timeUtc   Int
+  open      Float
+  high      Float
+  low       Float
+  close     Float
+  volume    Float?
+  provider  String
+  createdAt DateTime @default(now())
+
+  @@unique([symbol, timeframe, timeUtc, provider])
+  @@index([symbol, timeframe, timeUtc])
+}
+
+model MarketAnalysis {
+  id             String         @id @default(cuid())
+  botId          String?
+  bot            TradingBot?    @relation(fields: [botId], references: [id], onDelete: SetNull)
+  symbol         String         @default("XAUUSD")
+  timeframe      String
+  modelUsed      String
+  edgeScore      Int            @default(0)
+  decision       SignalDecision @default(WAIT)
+  snapshotJson   String
+  aiResponseJson String
+  dataFreshness  String
+  createdAt      DateTime       @default(now())
+
+  signals Signal[]
+
+  @@index([symbol, timeframe, createdAt])
+}
+
+model Signal {
+  id                String           @id @default(cuid())
+  botId             String?
+  bot               TradingBot?      @relation(fields: [botId], references: [id], onDelete: SetNull)
+  strategyVersionId String?
+  strategyVersion   StrategyVersion? @relation(fields: [strategyVersionId], references: [id], onDelete: SetNull)
+  analysisId        String?
+  analysis          MarketAnalysis?  @relation(fields: [analysisId], references: [id], onDelete: SetNull)
+  symbol            String           @default("XAUUSD")
+  timeframe         String
+  decision          SignalDecision
+  entry             Float?
+  stopLoss          Float?
+  takeProfit1       Float?
+  takeProfit2       Float?
+  confidence        Int              @default(0)
+  edgeScore         Int              @default(0)
+  reasonsJson       String
+  source            String           @default("SIGNAL_ENGINE")
+  status            SignalStatus     @default(GENERATED)
+  rejectionReason   String?
+  dataTimestamp     Int
+  createdAt         DateTime         @default(now())
+
+  orders Order[]
+
+  @@index([symbol, timeframe, createdAt])
+  @@index([status, createdAt])
+}
+
+model Order {
+  id               String          @id @default(cuid())
+  idempotencyKey   String          @unique
+  userId           String
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId        String
+  account          TradingAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  botId            String?
+  bot              TradingBot?     @relation(fields: [botId], references: [id], onDelete: SetNull)
+  signalId         String?
+  signal           Signal?         @relation(fields: [signalId], references: [id], onDelete: SetNull)
+  symbol           String          @default("XAUUSD")
+  side             OrderSide
+  orderType        OrderType       @default(MARKET)
+  requestedLots    Float
+  entryPrice       Float?
+  stopLoss         Float
+  takeProfit       Float
+  approvalStatus   ApprovalStatus  @default(PENDING_APPROVAL)
+  executionStatus  ExecutionStatus @default(QUEUED)
+  mt5Ticket        String?
+  fillPrice        Float?
+  filledLots       Float?
+  rejectionReason  String?
+  approvedByUserId String?
+  approvedAt       DateTime?
+  expiresAt        DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  positions       Position[]
+  executionEvents ExecutionEvent[]
+
+  @@index([accountId, executionStatus])
+  @@index([approvalStatus, createdAt])
+}
+
+model Position {
+  id            String         @id @default(cuid())
+  accountId     String
+  account       TradingAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  orderId       String?
+  order         Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  mt5Ticket     String         @unique
+  symbol        String         @default("XAUUSD")
+  side          OrderSide
+  lots          Float
+  openPrice     Float
+  currentPrice  Float
+  stopLoss      Float?
+  takeProfit    Float?
+  unrealizedPnl Float          @default(0)
+  swap          Float          @default(0)
+  commission    Float          @default(0)
+  status        PositionStatus @default(OPEN)
+  openedAt      DateTime
+  closedAt      DateTime?
+  closePrice    Float?
+  realizedPnl   Float?
+  updatedAt     DateTime       @updatedAt
+
+  journalEntry TradeJournalEntry?
+
+  @@index([accountId, status])
+}
+
+model ExecutionEvent {
+  id          String         @id @default(cuid())
+  accountId   String
+  account     TradingAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  orderId     String?
+  order       Order?         @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  eventType   String
+  payloadJson String
+  createdAt   DateTime       @default(now())
+
+  @@index([accountId, createdAt])
+  @@index([orderId, createdAt])
+}
+
+model BacktestRun {
+  id                String          @id @default(cuid())
+  strategyVersionId String
+  strategyVersion   StrategyVersion @relation(fields: [strategyVersionId], references: [id], onDelete: Cascade)
+  symbol            String          @default("XAUUSD")
+  timeframe         String
+  startTimestamp    Int
+  endTimestamp      Int
+  initialBalance    Float           @default(10000)
+  finalBalance      Float
+  totalTrades       Int
+  winRate           Float
+  profitFactor      Float
+  maxDrawdownPct    Float
+  metricsJson       String
+  createdAt         DateTime        @default(now())
+
+  trades BacktestTrade[]
+
+  @@index([strategyVersionId, createdAt])
+}
+
+model BacktestTrade {
+  id            String      @id @default(cuid())
+  backtestRunId String
+  backtestRun   BacktestRun @relation(fields: [backtestRunId], references: [id], onDelete: Cascade)
+  side          OrderSide
+  entryTime     Int
+  exitTime      Int
+  entryPrice    Float
+  exitPrice     Float
+  stopLoss      Float
+  takeProfit    Float
+  lots          Float
+  pnlUsd        Float
+  exitReason    String
+
+  @@index([backtestRunId])
+}
+
+model TradeJournalEntry {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  positionId         String   @unique
+  position           Position @relation(fields: [positionId], references: [id], onDelete: Cascade)
+  setupTag           String?
+  emotionTag         String?
+  notes              String?
+  rating             Int?
+  ruleAdherenceScore Int?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([userId, createdAt])
+}
+
+model EconomicEvent {
+  id           String         @id @default(cuid())
+  currency     String         @default("USD")
+  title        String
+  impact       EconomicImpact
+  eventTimeUtc DateTime
+  actual       String?
+  forecast     String?
+  previous     String?
+  createdAt    DateTime       @default(now())
+
+  @@index([currency, impact, eventTimeUtc])
+}
+
+model ExternalWebhookSource {
+  id         String   @id @default(cuid())
+  userId     String
+  sourceType String
+  label      String
+  secretHash String
+  enabled    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}
+
+model SignalChannel {
+  id          String   @id @default(cuid())
+  ownerUserId String
+  name        String
+  description String?
+  isPublic    Boolean  @default(false)
+  enabled     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+}
+
+model CopySubscription {
+  id               String   @id @default(cuid())
+  channelId        String
+  subscriberUserId String
+  enabled          Boolean  @default(false)
+  createdAt        DateTime @default(now())
+
+  @@unique([channelId, subscriberUserId])
+}
+
+/// One voting model on the AI panel (OpenAI-compatible endpoint). Key is AES-256-GCM encrypted.
+model AiPanelMember {
+  slot           Int      @id
+  label          String
+  baseUrl        String
+  modelId        String
+  encryptedKey   String   @default("")
+  lastFour       String   @default("")
+  enabled        Boolean  @default(true)
+  lastTestStatus String   @default("UNTESTED")
+  lastError      String?
+  updatedAt      DateTime @updatedAt
+}
+
+/// Signal desk: found by the scanner, confirmed by the AI panel, scored on M1 candles.
+model AiSignal {
+  id                String    @id @default(cuid())
+  symbol            String    @default("XAU/USD")
+  /// Price feed the levels are quoted in: "binance" or "exness".
+  feed              String    @default("binance")
+  timeframe         String
+  strategyId        String
+  strategyName      String
+  direction         String
+  entry             Float
+  stopLoss          Float
+  tp1               Float
+  tp2               Float
+  tp3               Float?
+  quality           Int       @default(0)
+  agreeing          Int       @default(0)
+  voters            Int       @default(0)
+  votesJson         String    @default("[]")
+  strategiesFor     Int       @default(0)
+  strategiesAgainst Int       @default(0)
+  reason            String    @default("")
+  /// Market regime on the signal timeframe when the signal was issued: TRENDING, RANGING or MIXED (from ADX 14).
+  regime            String?
+  adx               Float?
+  /// Plain warnings recorded with the signal (JSON array of strings). They inform; they do not block.
+  cautionsJson      String    @default("[]")
+  source            String    @default("AUTO")
+  status            String    @default("OPEN")
+  tp1HitAt          DateTime?
+  closedAt          DateTime?
+  closePrice        Float?
+  dataTimestamp     Int
+  checkedUntil      Int
+  expiresAt         DateTime
+  createdAt         DateTime  @default(now())
+
+  @@index([createdAt])
+  @@index([timeframe, createdAt])
+  @@index([symbol, timeframe, createdAt])
+  @@index([closedAt])
+}
+
+/// Khmer translation of a news headline or calendar event name, made once by an AI model and reused.
+/// The server's own key pair for signing push notifications (VAPID). Made once, on first use.
+model PushConfig {
+  id                  String   @id @default("default")
+  publicKey           String
+  encryptedPrivateKey String
+  createdAt           DateTime @default(now())
+}
+
+/// One browser or phone a member turned notifications on for.
+model PushSubscription {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String    @unique
+  p256dh    String
+  auth      String
+  userAgent String    @default("")
+  createdAt DateTime  @default(now())
+  lastOkAt  DateTime?
+
+  @@index([userId])
+}
+
+model NewsTranslation {
+  key       String   @id
+  title     String
+  km        String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// A member's own Exness account, linked by API key for auto trade without a PC. The secret is AES-256-GCM encrypted.
+model ExnessTradeLink {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  apiKey          String
+  encryptedSecret String
+  exnessAccountId String
+  /// The TradingAccount row auto trade uses for this link (settings, orders, limits).
+  tradingAccountId String?  @unique
+  gatewayHost     String    @default("https://api.exness.com")
+  accountName     String    @default("")
+  currency        String    @default("")
+  goldInstrument  String    @default("")
+  btcInstrument   String    @default("")
+  lastCheckedAt   DateTime?
+  lastError       String    @default("")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([exnessAccountId])
+}
+
+/// Auto trade (MT5 demo): per-account choices and the orders handed to the EA.
+model AutoTradeSetting {
+  accountId         String    @id
+  mode              String    @default("OFF")
+  symbols           String    @default("XAU/USD")
+  btcFixedLot       Float     @default(0.01)
+  btcMaxSpread      Float     @default(40)
+  timeframe         String    @default("M15")
+  sizingMode        String    @default("FIXED")
+  fixedLot          Float     @default(0.01)
+  riskPct           Float     @default(0.5)
+  maxSpread         Float     @default(0.6)
+  targetMode        String    @default("SIGNAL")
+  fixedTp           Float     @default(15)
+  fixedSl           Float     @default(15)
+  closeAllRequested Boolean   @default(false)
+  /// When the member accepted the real-money notice. Needed, with the admin's grant, before a real account trades.
+  riskAcceptedAt    DateTime?
+  /// Cambodia calendar day of dayStartEquity, the first equity reading of that day (for the daily loss limit).
+  dayKey            String    @default("")
+  dayStartEquity    Float?
+  lastSeenAt        DateTime?
+  lastStatusJson    String    @default("{}")
+  updatedAt         DateTime  @updatedAt
+}
+
+model AutoTradeOrder {
+  id          String   @id @default(cuid())
+  accountId   String
+  signalId    String
+  symbol      String   @default("XAU/USD")
+  timeframe   String
+  side        String
+  slDistance  Float
+  tp1Distance Float
+  tp2Distance Float
+  lotsA       Float    @default(0)
+  lotsB       Float    @default(0)
+  status      String   @default("QUEUED")
+  note        String   @default("")
+  fillPrice   Float?
+  /// Exness API orders only: the plan and progress of the positions opened for this order (JSON). Empty for EA orders.
+  brokerJson  String   @default("{}")
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+  updatedAt   DateTime @updatedAt
+
+  @@unique([accountId, signalId])
+  @@index([accountId, status])
+}
+
+/// Chart drawings (trend lines, zones, ...). Private to the member who drew them: every query filters by userId.
+model UserDrawing {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Id chosen by the browser; unique per member only, so one member can never address another's drawing.
+  clientId  String
+  symbol    String
+  dataJson  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, clientId])
+  @@index([userId, symbol])
+}
+
+/// Exness Trader API used as the price feed. One row; the key must be READ-ONLY. Secret is AES-256-GCM encrypted.
+model ExnessFeedConfig {
+  id              String    @id @default("default")
+  apiKey          String    @default("")
+  encryptedSecret String    @default("")
+  accountId       String    @default("")
+  gatewayHost     String    @default("https://api.exness.com")
+  goldInstrument  String    @default("")
+  btcInstrument   String    @default("")
+  enabled         Boolean   @default(false)
+  lastTestStatus  String    @default("UNTESTED")
+  lastTestDetail  String    @default("")
+  lastTestedAt    DateTime?
+  updatedAt       DateTime  @updatedAt
+}

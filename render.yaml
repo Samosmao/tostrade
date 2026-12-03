@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: goldvision-ai
+    runtime: node
+    plan: starter
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: TWELVE_DATA_API_KEY
+        sync: false
+      - key: SECONDARY_MARKET_API_KEY
+        sync: false
+      - key: TERTIARY_MARKET_API_KEY
+        sync: false
+      - key: ALLOW_DEMO_FALLBACK
+        value: "true"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
