@@ -1,0 +1,53 @@
+name: CI & Zero-Downtime Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tostrade-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Test & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        env:
+          DATABASE_URL: postgresql://goldvision_test:test@127.0.0.1:5432/goldvision_qa?schema=qa_unit
+        run: npx vitest run src/tests/balanced-scalp-m5.test.ts src/tests/intelligent-xau-demo.test.ts src/tests/score-balanced.net.test.ts
+
+  deploy:
+    name: Zero-Downtime VPS Deploy
+    needs: ci
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Deploy to VPS (Zero-Downtime Rolling Restart)
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 10m
+          script: bash /opt/goldvision-ai/deploy/vps/zero-downtime-deploy.sh
