@@ -262,8 +262,8 @@ export async function runPreNewsAiResearch(options: {
   try {
     const feed = await activeFeed(symbol);
     const [m15Ds, h1Ds] = await Promise.all([
-      getDeskDataset({ symbol, timeframe: 'M15', feed, limit: 80 }),
-      getDeskDataset({ symbol, timeframe: 'H1', feed, limit: 80 }),
+      getDeskDataset({ symbol, timeframe: 'M15', source: feed, limit: 80 }),
+      getDeskDataset({ symbol, timeframe: 'H1', source: feed, limit: 80 }),
     ]);
     const m15 = m15Ds.candles;
     const h1 = h1Ds.candles;
