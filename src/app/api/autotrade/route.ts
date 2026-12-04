@@ -98,7 +98,7 @@ const Action = z.discriminatedUnion('action', [
     action: z.literal('save'),
     mode: z.enum(['OFF', 'AUTO']),
     symbols: z.array(z.enum(['XAU/USD', 'BTC/USD'])).min(1, 'Pick at least one market.').max(2).default(['XAU/USD']),
-    timeframes: z.array(z.enum(['M5', 'M15', 'H1', 'H4'])).min(1, 'Pick at least one timeframe.').max(4),
+    timeframes: z.array(z.enum(['M1', 'M5', 'M15', 'M30', 'H1', 'H4'])).min(1, 'Pick at least one timeframe.').max(6),
     sizingMode: z.enum(['FIXED', 'RISK']),
     fixedLot: z.number().min(0.01).max(5),
     btcFixedLot: z.number().min(0.01).max(5).default(0.01),
@@ -136,7 +136,7 @@ export async function POST(req: NextRequest) {
     const account = await latestAccount(userId);
     if (!account) return NextResponse.json({ error: 'Link your Exness account first (Settings, Exness account).' }, { status: 400 });
     if (input.action === 'save') {
-      const timeframe = ['M5', 'M15', 'H1', 'H4'].filter((tf) => (input.timeframes as string[]).includes(tf)).join(',');
+      const timeframe = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4'].filter((tf) => (input.timeframes as string[]).includes(tf)).join(',');
       const symbols = DESK_SYMBOL_IDS.filter((id) => (input.symbols as string[]).includes(id)).join(',');
       // The admin's cap is applied here and again when the order is sized, so a stale form cannot exceed it.
       const data = { mode: input.mode, symbols, timeframe, sizingMode: input.sizingMode, fixedLot: capLot(input.fixedLot, m.maxLot), btcFixedLot: capLot(input.btcFixedLot, m.maxLot), riskPct: input.riskPct, maxSpread: input.maxSpread, btcMaxSpread: input.btcMaxSpread, targetMode: input.targetMode, fixedTp: input.fixedTp, fixedSl: input.fixedSl };

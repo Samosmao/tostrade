@@ -29,6 +29,9 @@ export function AutoTradeCard() {
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const showToast = useCallback((kind: 'ok' | 'err', text: string) => { setToast({ kind, text }); }, []);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 2000); return () => clearTimeout(t); }, [toast]);
   const [draft, setDraft] = useState<NonNullable<View['setting']> | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const openJournal = () => useAppStore.getState().setActiveSection?.('journal' as never);
@@ -56,11 +59,20 @@ export function AutoTradeCard() {
     try {
       const res = await fetch('/api/autotrade', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const json = (await res.json()) as View;
-      if (!res.ok) { setError(json.error ?? 'Request failed.'); return; }
+      if (!res.ok) {
+        const msg = json.error ?? 'Request failed.';
+        setError(msg);
+        showToast('err', msg);
+        return;
+      }
       setView(json);
       if (json.setting) setDraft(json.setting);
+      const act = String(payload.action ?? '');
+      const okMsg = act === 'save' ? 'Settings saved.' : act === 'stop' ? 'Auto trade stopped. Closing open trades.' : act === 'testTrade' ? 'Test order queued.' : act === 'acceptRisk' ? 'Account risk acknowledged.' : 'Updated.';
+      showToast('ok', okMsg);
     } catch {
       setError('Could not reach the server.');
+      showToast('err', 'Could not reach the server.');
     } finally {
       setBusy(false);
     }
@@ -105,6 +117,18 @@ export function AutoTradeCard() {
 
   return (
     <div className="gv-card space-y-4 p-5">
+      {toast && (
+        <div
+          role={toast.kind === 'err' ? 'alert' : 'status'}
+          className={`fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg backdrop-blur ${
+            toast.kind === 'err'
+              ? 'border-down/60 bg-down/95 text-white'
+              : 'border-up/60 bg-up/95 text-white'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-display text-sm font-semibold">
           <PlugZap className="h-4 w-4 text-brand" /> Auto trade · Exness
@@ -146,13 +170,13 @@ export function AutoTradeCard() {
         <div className="space-y-2 rounded-xl border border-down/50 bg-down/[0.06] p-4 text-xs leading-relaxed">
           <p className="font-semibold text-down">Treat this as a real-money account</p>
           <p className="text-ink">Exness does not tell the server whether a linked account is demo or real, so it is treated as real. Auto trade will open and close trades without asking each time. Signals can lose, several times in a row, and a fast market can fill a stop at a worse price. Demo results do not predict real results. Only trade money you can afford to lose.</p>
-          <p className="text-mute">Limits set by the admin for you: at most {maxLot} lot per trade, and no new trades once the account is down {view.limits?.dailyLossPct ?? 3}% in a day.</p>
+          <p className="text-mute">Limits set by the admin for you: at most {maxLot} lot per trade, and {(view.limits?.dailyLossPct ?? 3) > 0 ? `no new trades once the account is down ${view.limits?.dailyLossPct ?? 3}% in a day` : 'no daily loss limit'}.</p>
           <button type="button" disabled={busy} onClick={() => void post({ action: 'acceptRisk', accept: true })} className="gv-btn gv-btn-danger h-9 px-3 text-xs">I understand, allow auto trade on this account</button>
         </div>
       )}
       {view.blocked && !(real && !view.riskAccepted && view.access === 'LIVE') && <p role="status" className="rounded-lg border border-down/40 bg-down/[0.06] px-3 py-2 text-xs text-down">{view.blocked}</p>}
       {view.haltedToday && <p role="status" className="rounded-lg border border-line bg-raised px-3 py-2 text-xs text-warn">Daily loss limit reached{view.dayLossPct != null ? ` (down ${view.dayLossPct}% today)` : ''}. No new trades until tomorrow (Cambodia time). Open trades keep their stop and target.</p>}
-      <p className="text-[11px] text-mute">Your limits (set by the admin): max {maxLot} lot per trade · new trades pause at {view.limits?.dailyLossPct ?? 3}% loss in a day.</p>
+      <p className="text-[11px] text-mute">Your limits (set by the admin): max {maxLot} lot per trade · {(view.limits?.dailyLossPct ?? 3) > 0 ? `new trades pause at ${view.limits?.dailyLossPct ?? 3}% loss in a day` : 'no daily loss limit'}.</p>
 
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); void post({ action: 'save', ...draft }); }}>
         <label className="block"><span className="gv-label">Mode</span>
