@@ -55,7 +55,7 @@ fi
 # 2. CI Gate: Prisma generate + Unit tests + Typecheck (aborts & rolls back before touching live service)
 echo "[deploy] Running CI checks (prisma generate + unit tests + typecheck)..."
 sudo -n -u goldvision env PATH="$NODE_BIN:/usr/local/bin:/usr/bin:/bin" DATABASE_URL="$QA_DB_URL" bash -c \
-  "cd $APP_DIR && npx prisma generate && npx vitest run src/tests/balanced-scalp-m5.test.ts src/tests/intelligent-xau-demo.test.ts src/tests/score-balanced.net.test.ts && npm run typecheck" || rollback
+  "cd $APP_DIR && npx prisma generate && npx vitest run src/tests/balanced-scalp-m5.test.ts src/tests/intelligent-xau-demo.test.ts src/tests/score-balanced.net.test.ts src/tests/intelligent-btc.test.ts && npm run typecheck" || rollback
 
 # 3. Build production bundle
 echo "[deploy] Building Next.js production bundle..."

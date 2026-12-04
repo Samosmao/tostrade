@@ -16,6 +16,7 @@ import { signalCautions } from '@/lib/signals/cautions';
 import { runIntelligentXauDemoPass } from '@/lib/signals/intelligentDemoRunner';
 import { balancedScalpCooldownBlocks, balancedScalpLevels } from '@/lib/signals/balancedScalpM5';
 import { INTELLIGENT_XAU } from '@/lib/signals/intelligentXauEngine';
+import { evaluateIntelligentBtc, INTELLIGENT_BTC, intelligentBtcLevels } from '@/lib/signals/intelligentBtcEngine';
 import { evaluateTechnicalSignal } from '@/lib/signals/generator';
 import { EXTRA_STRATEGY_IDS, deltaDivergence, fetchGoldFlow, smcPullback, type ExtraSetup } from '@/lib/signals/extra';
 import { MEMORY_MIN, buildLossMemory, memoryCautions, sessionOf } from '@/lib/signals/lossMemory';
@@ -430,6 +431,7 @@ async function trackRunning(symbol: DeskSymbol): Promise<void> {
 const lastLogged = new Map<string, string>();
 // Evaluate the M5 candidate once per newly closed candle.
 let lastIntelligentXauStamp = 0;
+let lastIntelligentBtcStamp = 0;
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -653,6 +655,102 @@ async function runIntelligentXauPaperCandidate(frames: Frames, feed: FeedId): Pr
   console.info(`[IntelligentXAU M5] DEMO SIGNAL | Grade ${d.grade} ${d.action} @ ${entry}, SL ${levels.stopLoss}, TP1 ${levels.tp1}, TP2 ${levels.tp2} | queued=${queued}`);
 }
 
+
+/**
+ * Active DEMO BTC/USD H1 Donchian 16 (H4 Confirmed).
+ * Replaces the old inverted-RR M15 voting desk on BTC/USD (old desk remains in codebase as fallback).
+ */
+async function runIntelligentBtcDemo(frames: Frames, feed: FeedId): Promise<void> {
+  const h1 = frames.get('H1');
+  const h4 = frames.get('H4');
+  if (!h1 || !h4 || h1.length < 61) return;
+
+  const latestStamp = h1.at(-1)!.time + TIMEFRAME_METADATA.H1.seconds;
+  if (latestStamp <= lastIntelligentBtcStamp) return;
+  lastIntelligentBtcStamp = latestStamp;
+
+  const d = evaluateIntelligentBtc(h1, h4);
+  if (d.action === 'WAIT' || d.entry == null || d.risk == null) {
+    console.info(`[IntelligentBTC H1] WAIT | ${d.reason}`);
+    return;
+  }
+
+  const running = await prisma.aiSignal.findFirst({
+    where: { symbol: 'BTC/USD', strategyId: INTELLIGENT_BTC.id, closedAt: null },
+    select: { id: true, direction: true },
+  });
+  if (running) {
+    console.info(`[IntelligentBTC H1] OPEN_EXISTS | ${running.direction} still running; skipping ${d.action}.`);
+    return;
+  }
+
+  const dup = await prisma.aiSignal.findFirst({
+    where: { symbol: 'BTC/USD', strategyId: INTELLIGENT_BTC.id, dataTimestamp: d.timestamp },
+    select: { id: true },
+  });
+  if (dup) return;
+
+  const quote = await liveQuote('BTC/USD', feed);
+  if (quote.bid != null && quote.ask != null && quote.ask - quote.bid > 50) {
+    console.info(`[IntelligentBTC H1] SPREAD_SKIP | live spread ${(quote.ask - quote.bid).toFixed(2)} > 50.`);
+    return;
+  }
+
+  const entry = round2(quote.price ?? d.entry);
+  const levels = intelligentBtcLevels(d.action, entry, d.risk);
+  const adxNow = adx(h1);
+  const row = await prisma.aiSignal.create({
+    data: {
+      symbol: 'BTC/USD',
+      feed,
+      timeframe: 'H1',
+      strategyId: INTELLIGENT_BTC.id,
+      strategyName: INTELLIGENT_BTC.name,
+      direction: d.action,
+      entry,
+      ...levels,
+      quality: d.confidence,
+      agreeing: 0,
+      voters: 0,
+      votesJson: '[]',
+      strategiesFor: 2,
+      strategiesAgainst: 0,
+      reason: d.reason.slice(0, 500),
+      source: 'AUTO',
+      regime: classifyRegime(adxNow),
+      adx: adxNow,
+      cautionsJson: '[]',
+      dataTimestamp: d.timestamp,
+      checkedUntil: Math.floor(Date.now() / 60_000) * 60 + 60,
+      expiresAt: new Date(Date.now() + 72 * 3_600_000),
+    },
+  });
+
+  const queued = await queueAutoTrades({
+    id: row.id,
+    symbol: 'BTC/USD',
+    timeframe: 'H1',
+    direction: d.action,
+    entry,
+    stopLoss: levels.stopLoss,
+    tp1: levels.tp1,
+    tp2: levels.tp2,
+  }).catch(() => 0);
+
+  void pushSignal({
+    id: row.id,
+    code: DESK_SYMBOLS['BTC/USD'].code,
+    timeframe: 'H1',
+    direction: d.action,
+    entry,
+    stopLoss: levels.stopLoss,
+    tp1: levels.tp1,
+    tp2: levels.tp2,
+  });
+
+  console.info(`[IntelligentBTC H1] DEMO SIGNAL | ${d.action} @ ${entry}, SL ${levels.stopLoss}, TP1 ${levels.tp1}, TP2 ${levels.tp2} | queued=${queued}`);
+}
+
 async function scanSymbol(symbol: DeskSymbol): Promise<void> {
   const market = getMarketStatus(symbol);
   // The gold feed keeps trading through the one-hour daily break, so running signals are still scored then.
@@ -671,6 +769,11 @@ async function scanSymbol(symbol: DeskSymbol): Promise<void> {
   if (symbol === DEFAULT_SYMBOL) {
     await runIntelligentXauPaperCandidate(frames, feed).catch((err) => console.warn(`[IntelligentXAU M5] candidate failed: ${err instanceof Error ? err.message.slice(0, 160) : 'error'}`));
     state.notes.set(symbol, 'M5: Intelligent XAUUSD Demo active');
+    return;
+  }
+  if (symbol === 'BTC/USD') {
+    await runIntelligentBtcDemo(frames, feed).catch((err) => console.warn(`[IntelligentBTC H1] candidate failed: ${err instanceof Error ? err.message.slice(0, 160) : 'error'}`));
+    state.notes.set(symbol, 'H1: Intelligent BTC Donchian 16 active');
     return;
   }
   const notes: string[] = [];
