@@ -15,7 +15,7 @@ import { cambodiaTime, eventsForAi, findNewsHold, getCalendar, getHeadlines, hea
 import { signalCautions } from '@/lib/signals/cautions';
 import { runIntelligentXauDemoPass } from '@/lib/signals/intelligentDemoRunner';
 import { balancedScalpCooldownBlocks, balancedScalpLevels } from '@/lib/signals/balancedScalpM5';
-import { INTELLIGENT_XAU, isXauActiveSession } from '@/lib/signals/intelligentXauEngine';
+import { evaluateXauH1Breakout, INTELLIGENT_XAU, isXauActiveSession, XAU_H1_BREAKOUT, xauH1BreakoutLevels } from '@/lib/signals/intelligentXauEngine';
 import { evaluateIntelligentBtc, INTELLIGENT_BTC, intelligentBtcLevels } from '@/lib/signals/intelligentBtcEngine';
 import { evaluateTechnicalSignal } from '@/lib/signals/generator';
 import { EXTRA_STRATEGY_IDS, deltaDivergence, fetchGoldFlow, smcPullback, type ExtraSetup } from '@/lib/signals/extra';
@@ -431,6 +431,7 @@ async function trackRunning(symbol: DeskSymbol): Promise<void> {
 const lastLogged = new Map<string, string>();
 // Evaluate the M5 candidate once per newly closed candle.
 let lastIntelligentXauStamp = 0;
+let lastXauH1BreakStamp = 0;
 let lastIntelligentBtcStamp = 0;
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -575,7 +576,7 @@ async function runIntelligentXauPaperCandidate(frames: Frames, feed: FeedId): Pr
   }
 
   const running = await prisma.aiSignal.findFirst({
-    where: { symbol: DEFAULT_SYMBOL, strategyId: INTELLIGENT_XAU.id, closedAt: null },
+    where: { symbol: DEFAULT_SYMBOL, strategyId: { in: [INTELLIGENT_XAU.id, XAU_H1_BREAKOUT.id] }, closedAt: null },
     select: { id: true, direction: true },
   });
   if (running) {
@@ -660,6 +661,96 @@ async function runIntelligentXauPaperCandidate(frames: Frames, feed: FeedId): Pr
   console.info(`[IntelligentXAU M5] DEMO SIGNAL | Grade ${d.grade} ${d.action} @ ${entry}, SL ${levels.stopLoss}, TP1 ${levels.tp1}, TP2 ${levels.tp2} | queued=${queued}`);
 }
 
+
+/**
+ * Hybrid Partner: Active DEMO XAU/USD H1 Donchian 12 Breakout (EMA20/EMA50 Confirmed).
+ * Catches big trend breakouts/crashes when M5/M15 pullback engine waits on overextension.
+ */
+async function runIntelligentXauH1Breakout(frames: Frames, feed: FeedId): Promise<void> {
+  const h1 = frames.get('H1');
+  if (!h1 || h1.length < XAU_H1_BREAKOUT.warmup + 1) return;
+
+  const latestStamp = h1.at(-1)!.time + TIMEFRAME_METADATA.H1.seconds;
+  if (latestStamp <= lastXauH1BreakStamp) return;
+  lastXauH1BreakStamp = latestStamp;
+
+  const d = evaluateXauH1Breakout(h1);
+  if (d.action === 'WAIT' || d.entry == null || d.risk == null) {
+    console.info(`[IntelligentXAU H1] WAIT | ${d.reason}`);
+    return;
+  }
+
+  const running = await prisma.aiSignal.findFirst({
+    where: { symbol: DEFAULT_SYMBOL, strategyId: { in: [INTELLIGENT_XAU.id, XAU_H1_BREAKOUT.id] }, closedAt: null },
+    select: { id: true, direction: true },
+  });
+  if (running) {
+    console.info(`[IntelligentXAU H1] OPEN_EXISTS | ${running.direction} still running; skipping ${d.action}.`);
+    return;
+  }
+
+  const dup = await prisma.aiSignal.findFirst({
+    where: { symbol: DEFAULT_SYMBOL, strategyId: XAU_H1_BREAKOUT.id, dataTimestamp: d.timestamp },
+    select: { id: true },
+  });
+  if (dup) return;
+
+  const quote = await liveQuote(DEFAULT_SYMBOL, feed);
+  if (quote.bid != null && quote.ask != null && quote.ask - quote.bid > 0.8) {
+    console.info(`[IntelligentXAU H1] SPREAD_SKIP | live spread ${(quote.ask - quote.bid).toFixed(2)} > 0.80.`);
+    return;
+  }
+
+  const entry = round2(quote.price ?? d.entry);
+  const levels = xauH1BreakoutLevels(d.action, entry, d.risk);
+  const adxNow = adx(h1);
+  const row = await prisma.aiSignal.create({
+    data: {
+      symbol: DEFAULT_SYMBOL,
+      feed,
+      timeframe: 'H1',
+      strategyId: XAU_H1_BREAKOUT.id,
+      strategyName: XAU_H1_BREAKOUT.name,
+      direction: d.action,
+      entry,
+      ...levels,
+      quality: d.confidence,
+      agreeing: 0,
+      voters: 0,
+      votesJson: '[]',
+      strategiesFor: 2,
+      strategiesAgainst: 0,
+      reason: d.reason.slice(0, 500),
+      source: 'AUTO',
+      regime: classifyRegime(adxNow),
+      adx: adxNow,
+      cautionsJson: '[]',
+      dataTimestamp: d.timestamp,
+      checkedUntil: Math.floor(Date.now() / 60_000) * 60 + 60,
+      expiresAt: new Date(Date.now() + 48 * 3_600_000),
+    },
+  });
+
+  const queued = await queueAutoTrades({
+    id: row.id,
+    symbol: DEFAULT_SYMBOL,
+    timeframe: 'H1',
+    direction: d.action,
+    entry,
+    stopLoss: levels.stopLoss,
+    tp1: levels.tp1,
+    tp2: levels.tp2,
+  }).catch(() => 0);
+
+  void pushSignal({
+    title: `XAU/USD ${d.action} · H1 Breakout`,
+    body: `Entry ${entry.toFixed(2)} · SL ${levels.stopLoss.toFixed(2)} · TP1 ${levels.tp1.toFixed(2)} (BE) · TP2 ${levels.tp2.toFixed(2)}`,
+    url: '/app',
+    tag: `sig-xau-h1-${row.id}`,
+  });
+
+  console.info(`[IntelligentXAU H1] SIGNAL ${d.action} | entry=${entry.toFixed(2)} sl=${levels.stopLoss.toFixed(2)} tp1=${levels.tp1.toFixed(2)} tp2=${levels.tp2.toFixed(2)} | queued=${queued}`);
+}
 
 /**
  * Active DEMO BTC/USD H1 Donchian 16 (H4 Confirmed).
@@ -772,8 +863,9 @@ async function scanSymbol(symbol: DeskSymbol): Promise<void> {
   const feed = await activeFeed(symbol);
   const frames = await loadFrames(symbol, feed);
   if (symbol === DEFAULT_SYMBOL) {
+    await runIntelligentXauH1Breakout(frames, feed).catch((err) => console.warn(`[IntelligentXAU H1] breakout failed: ${err instanceof Error ? err.message.slice(0, 160) : 'error'}`));
     await runIntelligentXauPaperCandidate(frames, feed).catch((err) => console.warn(`[IntelligentXAU M5] candidate failed: ${err instanceof Error ? err.message.slice(0, 160) : 'error'}`));
-    state.notes.set(symbol, 'M5: Intelligent XAUUSD Demo active');
+    state.notes.set(symbol, 'Hybrid: XAUUSD M5 + H1 Donchian 12 Breakout active');
     return;
   }
   if (symbol === 'BTC/USD') {

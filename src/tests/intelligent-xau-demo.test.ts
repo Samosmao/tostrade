@@ -7,6 +7,7 @@ import {
   analyzeM15Setup,
   evaluateIntelligentXau,
   isXauActiveSession,
+  evaluateXauH1Breakout,
   type IntelligentDecision,
 } from '@/lib/signals/intelligentXauEngine';
 import { assertDemoAccountOnly, planDemoExecution, type BrokerAccountDescriptor } from '@/lib/signals/demoGuard';
@@ -309,5 +310,58 @@ describe('XAU/USD Active Session Filter (01:00-20:00 UTC)', () => {
     expect(isXauActiveSession(Date.parse('2026-12-04T20:00:00Z') / 1000)).toBe(false);
     expect(isXauActiveSession(Date.parse('2026-12-04T22:30:00Z') / 1000)).toBe(false);
     expect(isXauActiveSession(Date.parse('2026-12-04T00:30:00Z') / 1000)).toBe(false);
+  });
+});
+
+describe('XAU/USD H1 Donchian 12 Breakout (Hybrid Partner)', () => {
+  const mkSeries = (closes: number[], startIso = '2026-12-01T01:00:00Z') => {
+    const t0 = Math.floor(Date.parse(startIso) / 1000);
+    return closes.map((c, i) => ({
+      time: t0 + i * 3600,
+      open: c - 1,
+      high: c + 3,
+      low: c - 3,
+      close: c,
+      volume: 100,
+      isConfirmed: true,
+    }));
+  };
+
+  it('emits BUY when H1 closes above 12-bar Donchian high with EMA20 > EMA50 inside active session', () => {
+    // 60 gently rising bars so EMA20 > EMA50, then breakout close at index 60 during 13:00 UTC
+    const closes = Array.from({ length: 60 }, (_, i) => 3600 + i * 1.5);
+    closes.push(3710); // breaks 12-bar high cleanly
+    const bars = mkSeries(closes, '2026-12-01T01:00:00Z');
+    // Force last bar closeTime into active window (10:00 UTC)
+    const activeEnd = Math.floor(Date.parse('2026-12-04T09:00:00Z') / 1000);
+    bars.forEach((b, i) => { b.time = activeEnd - (bars.length - 1 - i) * 3600; });
+    const d = evaluateXauH1Breakout(bars);
+    expect(d.action).toBe('BUY');
+    expect(d.risk).toBeGreaterThanOrEqual(8);
+    expect(d.risk).toBeLessThanOrEqual(20);
+    expect(d.tp1).toBeGreaterThan(d.entry!);
+    expect(d.tp2).toBeGreaterThan(d.tp1!);
+  });
+
+  it('emits SELL when H1 closes below 12-bar Donchian low with EMA20 < EMA50 inside active session', () => {
+    const closes = Array.from({ length: 60 }, (_, i) => 3800 - i * 1.5);
+    closes.push(3690);
+    const bars = mkSeries(closes, '2026-12-01T01:00:00Z');
+    const activeEnd = Math.floor(Date.parse('2026-12-04T09:00:00Z') / 1000);
+    bars.forEach((b, i) => { b.time = activeEnd - (bars.length - 1 - i) * 3600; });
+    const d = evaluateXauH1Breakout(bars);
+    expect(d.action).toBe('SELL');
+    expect(d.stopLoss).toBeGreaterThan(d.entry!);
+    expect(d.tp2).toBeLessThan(d.tp1!);
+  });
+
+  it('returns WAIT during dead rollover window (20:00-01:00 UTC)', () => {
+    const closes = Array.from({ length: 60 }, (_, i) => 3800 - i * 1.5);
+    closes.push(3690);
+    const bars = mkSeries(closes, '2026-12-01T01:00:00Z');
+    const rolloverEnd = Math.floor(Date.parse('2026-12-04T21:00:00Z') / 1000); // closeTime = 22:00 UTC
+    bars.forEach((b, i) => { b.time = rolloverEnd - (bars.length - 1 - i) * 3600; });
+    const d = evaluateXauH1Breakout(bars);
+    expect(d.action).toBe('WAIT');
   });
 });
