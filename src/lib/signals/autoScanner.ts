@@ -15,7 +15,7 @@ import { cambodiaTime, eventsForAi, findNewsHold, getCalendar, getHeadlines, hea
 import { signalCautions } from '@/lib/signals/cautions';
 import { runIntelligentXauDemoPass } from '@/lib/signals/intelligentDemoRunner';
 import { balancedScalpCooldownBlocks, balancedScalpLevels } from '@/lib/signals/balancedScalpM5';
-import { INTELLIGENT_XAU } from '@/lib/signals/intelligentXauEngine';
+import { INTELLIGENT_XAU, isXauActiveSession } from '@/lib/signals/intelligentXauEngine';
 import { evaluateIntelligentBtc, INTELLIGENT_BTC, intelligentBtcLevels } from '@/lib/signals/intelligentBtcEngine';
 import { evaluateTechnicalSignal } from '@/lib/signals/generator';
 import { EXTRA_STRATEGY_IDS, deltaDivergence, fetchGoldFlow, smcPullback, type ExtraSetup } from '@/lib/signals/extra';
@@ -563,6 +563,11 @@ async function runIntelligentXauPaperCandidate(frames: Frames, feed: FeedId): Pr
 
   const result = await runIntelligentXauDemoPass(m5, m15, h1);
   const d = result.decision;
+
+  if (!isXauActiveSession(d.timestamp)) {
+    console.info(`[IntelligentXAU M5] ROLLOVER_PAUSE | outside 01:00-20:00 UTC (08:00-03:00 Cambodia); skipping ${d.action}.`);
+    return;
+  }
 
   if (d.action === 'WAIT' || d.grade === 'WAIT' || d.entry == null || d.risk == null) {
     console.info(`[IntelligentXAU M5] WAIT | ${d.reasons.join(' | ')}`);

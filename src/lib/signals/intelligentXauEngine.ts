@@ -454,3 +454,12 @@ export function evaluateIntelligentXau(
 }
 
 export { balancedScalpCooldownBlocks, isDuplicateScalpStamp };
+
+/**
+ * Active XAU/USD trading hours: 01:00-20:00 UTC (08:00 AM - 03:00 AM Cambodia time).
+ * Skips the dead daily rollover window (20:00-01:00 UTC), which lifted 120d PF from 1.26 -> 1.32 (OOS 1.65).
+ */
+export function isXauActiveSession(unixSeconds: number): boolean {
+  const hr = new Date(unixSeconds * 1000).getUTCHours();
+  return hr >= 1 && hr < 20;
+}

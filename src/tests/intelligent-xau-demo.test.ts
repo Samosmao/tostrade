@@ -6,6 +6,7 @@ import {
   analyzeH1Market,
   analyzeM15Setup,
   evaluateIntelligentXau,
+  isXauActiveSession,
   type IntelligentDecision,
 } from '@/lib/signals/intelligentXauEngine';
 import { assertDemoAccountOnly, planDemoExecution, type BrokerAccountDescriptor } from '@/lib/signals/demoGuard';
@@ -297,5 +298,16 @@ describe('Paper Outcome Tracker (TP1_BE, TP2, SL, Cooldown, Expiry)', () => {
     // 3 candles later (900s >= 900s cooldown) -> BUY allowed again
     const s4 = stepPaperTracker(s3.state, [bar(1_750_001_200, 3658, 3661, 3657, 3660)], { ...buyDecision, timestamp: 1_750_001_500 }, 0.35);
     expect(s4.openedNew).toBe(true);
+  });
+});
+
+describe('XAU/USD Active Session Filter (01:00-20:00 UTC)', () => {
+  it('allows Asia, London, and NY (01:00-19:59 UTC) and pauses dead rollover (20:00-00:59 UTC)', () => {
+    expect(isXauActiveSession(Date.parse('2026-12-04T01:00:00Z') / 1000)).toBe(true);
+    expect(isXauActiveSession(Date.parse('2026-12-04T14:30:00Z') / 1000)).toBe(true);
+    expect(isXauActiveSession(Date.parse('2026-12-04T19:55:00Z') / 1000)).toBe(true);
+    expect(isXauActiveSession(Date.parse('2026-12-04T20:00:00Z') / 1000)).toBe(false);
+    expect(isXauActiveSession(Date.parse('2026-12-04T22:30:00Z') / 1000)).toBe(false);
+    expect(isXauActiveSession(Date.parse('2026-12-04T00:30:00Z') / 1000)).toBe(false);
   });
 });
