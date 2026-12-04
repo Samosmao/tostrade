@@ -1,7 +1,7 @@
 import { buildCompactMarketSnapshot } from '@/lib/ai/groqService';
 import { runPanel, type PanelResult } from '@/lib/ai/panel';
 import { queueAutoTrades } from '@/lib/autotrade';
-import { pushSignal } from '@/lib/push/push';
+import { pushPreNewsResearch, pushSignal } from '@/lib/push/push';
 import { prisma } from '@/lib/db/prisma';
 import { computeConfluence } from '@/lib/indicators/confluence';
 import { computeAllIndicators } from '@/lib/indicators/engine';
@@ -12,6 +12,7 @@ import { DEFAULT_SYMBOL, DESK_SYMBOL_IDS, DESK_SYMBOLS, ladderLevels, toDeskSymb
 import { exitAdvised, setExitAdvice } from '@/lib/exness/exitAdvice';
 import { parseBrokerState } from '@/lib/exness/executorLogic';
 import { cambodiaTime, eventsForAi, findNewsHold, getCalendar, getHeadlines, headlinesForAi, type EconEvent } from '@/lib/news/newsService';
+import { findPreNewsTarget, runPreNewsAiResearch } from '@/lib/news/newsAiResearch';
 import { signalCautions } from '@/lib/signals/cautions';
 import { runIntelligentXauDemoPass } from '@/lib/signals/intelligentDemoRunner';
 import { balancedScalpCooldownBlocks, balancedScalpLevels } from '@/lib/signals/balancedScalpM5';
@@ -432,6 +433,7 @@ const lastLogged = new Map<string, string>();
 // Evaluate the M5 candidate once per newly closed candle.
 let lastIntelligentXauStamp = 0;
 let lastXauH1BreakStamp = 0;
+const notifiedPreNewsEvents = new Set<string>();
 let lastIntelligentBtcStamp = 0;
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -663,6 +665,35 @@ async function runIntelligentXauPaperCandidate(frames: Frames, feed: FeedId): Pr
 
 
 /**
+ * Runs automatically in the background at T-10m before High-Impact USD news (even while AutoTrade is in ±15m news pause).
+ * Generates XAU/USD Pre-News AI Research & sends a Web Push notification to all subscribed devices.
+ */
+async function runAutoPreNewsXau(cal: readonly EconEvent[]): Promise<void> {
+  const target = findPreNewsTarget(cal);
+  if (!target || !target.inTenMinWindow) return;
+  if (notifiedPreNewsEvents.has(target.event.id)) return;
+  notifiedPreNewsEvents.add(target.event.id);
+  try {
+    const r = await runPreNewsAiResearch({ symbol: DEFAULT_SYMBOL, eventId: target.event.id, force: true });
+    console.info(`[PreNewsAI XAU/USD] AUTO T-10m | ${r.direction} (${r.confidence}%) | ${target.event.title} | ${r.provider}`);
+    await pushPreNewsResearch({
+      eventId: target.event.id,
+      eventTitle: target.event.title,
+      symbol: 'XAUUSD',
+      direction: r.direction,
+      confidence: r.confidence,
+      biasLabel: r.biasLabel,
+      entry: r.entry,
+      stopLoss: r.stopLoss,
+      tp1: r.tp1,
+    });
+  } catch (err) {
+    notifiedPreNewsEvents.delete(target.event.id);
+    console.warn(`[PreNewsAI XAU/USD] auto trigger failed: ${err instanceof Error ? err.message.slice(0, 140) : 'error'}`);
+  }
+}
+
+/**
  * Hybrid Partner: Active DEMO XAU/USD H1 Donchian 12 Breakout (EMA20/EMA50 Confirmed).
  * Catches big trend breakouts/crashes when M5/M15 pullback engine waits on overextension.
  */
@@ -858,6 +889,9 @@ async function scanSymbol(symbol: DeskSymbol): Promise<void> {
   // Switched off by the super admin: running signals above are still scored, but nothing new is looked for.
   if (!(await isSymbolEnabled(symbol))) { state.notes.set(symbol, 'Switched off in the admin panel.'); return; }
   // Gold follows the trend score engine as it was replayed, which has no news pause (owner's choice, 25 Nov 2026).
+  if (symbol === DEFAULT_SYMBOL) {
+    void runAutoPreNewsXau(await calendar());
+  }
   if (DESK_SYMBOLS[symbol].newsFilter) {
     const hold = findNewsHold(await calendar(), Math.floor(Date.now() / 1000));
     if (hold) { state.notes.set(symbol, holdMessage(DESK_SYMBOLS[symbol].code, hold)); return; }

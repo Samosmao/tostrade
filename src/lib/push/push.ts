@@ -78,3 +78,31 @@ export async function pushSignal(signal: Parameters<typeof signalMessage>[0]): P
     console.warn(`[Push] signal not sent: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`);
   }
 }
+
+/** Called automatically 10 minutes before High-Impact USD news when AI Pre-News Research completes. */
+export async function pushPreNewsResearch(r: {
+  eventId: string;
+  eventTitle: string;
+  symbol: string;
+  direction: string;
+  confidence: number;
+  biasLabel: string;
+  entry: number | null;
+  stopLoss: number | null;
+  tp1: number | null;
+}): Promise<void> {
+  try {
+    const levels = r.entry != null && r.stopLoss != null && r.tp1 != null
+      ? ` · Entry ${r.entry.toFixed(2)} · SL ${r.stopLoss.toFixed(2)} · TP1 ${r.tp1.toFixed(2)}`
+      : ` · ${r.biasLabel}`;
+    const result = await pushToAll({
+      title: `Pre-News AI ${r.symbol}: ${r.direction} (${r.confidence}%)`,
+      body: `T-10m ${r.eventTitle}${levels}`,
+      url: '/app',
+      tag: `prenews-${r.symbol}-${r.eventId}`,
+    });
+    console.log(`[Push] pre-news ${r.direction} ${r.symbol} (${r.eventTitle}): sent to ${result.sent} device(s)`);
+  } catch (err) {
+    console.warn(`[Push] pre-news not sent: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`);
+  }
+}
