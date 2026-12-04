@@ -743,10 +743,12 @@ async function runIntelligentXauH1Breakout(frames: Frames, feed: FeedId): Promis
   }).catch(() => 0);
 
   void pushSignal({
-    title: `XAU/USD ${d.action} · H1 Breakout`,
-    body: `Entry ${entry.toFixed(2)} · SL ${levels.stopLoss.toFixed(2)} · TP1 ${levels.tp1.toFixed(2)} (BE) · TP2 ${levels.tp2.toFixed(2)}`,
-    url: '/app',
-    tag: `sig-xau-h1-${row.id}`,
+    id: row.id,
+    code: DESK_SYMBOLS[DEFAULT_SYMBOL].code,
+    timeframe: 'H1',
+    direction: d.action,
+    entry,
+    ...levels,
   });
 
   console.info(`[IntelligentXAU H1] SIGNAL ${d.action} | entry=${entry.toFixed(2)} sl=${levels.stopLoss.toFixed(2)} tp1=${levels.tp1.toFixed(2)} tp2=${levels.tp2.toFixed(2)} | queued=${queued}`);
