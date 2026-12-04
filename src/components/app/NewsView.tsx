@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CalendarClock, ExternalLink, Loader2, Newspaper, PauseCircle } from 'lucide-react';
 import { cambodiaTime, type EconEvent, type Impact, type NewsFeed } from '@/lib/news/newsService';
 import { useAppStore } from '@/lib/store/useAppStore';
+import { PreNewsAiCard } from '@/components/app/PreNewsAiCard';
 
 /** One shared poll of calendar and headlines. The chart's news lines read the same cache entry. */
 export function useNews() {
@@ -89,6 +90,8 @@ export function NewsView() {
           <p className="mt-1">No new gold signal from 30 minutes before a high-impact US release until 15 minutes after it. Before it votes, the AI panel also sees the releases due in the next hours and the latest headlines for that market. Bitcoin signals are not paused.</p>
         </div>
       </div>
+
+      <PreNewsAiCard />
 
       <div className="gv-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
