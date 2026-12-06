@@ -131,7 +131,7 @@ function calcRsi(closes: readonly number[], period = 14): number {
 function parseFfNum(raw: string): number | null {
   const cleaned = raw.trim().replace(/,/g, '');
   if (!cleaned) return null;
-  const m = cleaned.match(/^(-?d+(?:.d+)?)s*([KMB%])?$/i);
+  const m = cleaned.match(/^(-?[0-9]+(?:\.[0-9]+)?)\s*([KMB%])?$/i);
   if (!m) return null;
   let val = Number(m[1]);
   const unit = (m[2] ?? '').toUpperCase();
