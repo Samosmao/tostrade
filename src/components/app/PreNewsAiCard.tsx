@@ -81,6 +81,7 @@ export function PreNewsAiCard() {
         <div className="flex items-center gap-2">
           <BrainCircuit className="h-4 w-4 text-brand" />
           <h2 className="font-display text-sm font-semibold">AI Pre-News Research &amp; Signal (T-10m)</h2>
+          <span className="rounded bg-panel px-1.5 py-0.5 text-[10px] font-medium text-mute border border-line">Forex Factory</span>
           {inTenMin && (
             <span className="inline-flex items-center gap-1 rounded-full border border-down/40 bg-down/15 px-2 py-0.5 text-[10px] font-semibold text-down">
               <Sparkles className="h-3 w-3" /> T-10m Window Active
@@ -205,6 +206,29 @@ export function PreNewsAiCard() {
                 <p className="text-ink/90">{research.bearishScenario}</p>
               </div>
             </div>
+
+            {research.bracket && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="rounded-lg border border-up/30 bg-raised/40 p-2.5 text-xs">
+                  <p className="mb-1 flex items-center justify-between font-semibold text-up">
+                    <span>Bracket BUY Breakout</span>
+                    <span className="gv-num font-mono">&gt; {research.bracket.buyAbove.toFixed(2)}</span>
+                  </p>
+                  <p className="gv-num font-mono text-[11px] text-mute">
+                    SL {research.bracket.buySl.toFixed(2)} Â· TP1 {research.bracket.buyTp1.toFixed(2)} Â· TP2 {research.bracket.buyTp2.toFixed(2)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-down/30 bg-raised/40 p-2.5 text-xs">
+                  <p className="mb-1 flex items-center justify-between font-semibold text-down">
+                    <span>Bracket SELL Breakout</span>
+                    <span className="gv-num font-mono">&lt; {research.bracket.sellBelow.toFixed(2)}</span>
+                  </p>
+                  <p className="gv-num font-mono text-[11px] text-mute">
+                    SL {research.bracket.sellSl.toFixed(2)} Â· TP1 {research.bracket.sellTp1.toFixed(2)} Â· TP2 {research.bracket.sellTp2.toFixed(2)}
+                  </p>
+                </div>
+              </div>
+            )}
 
             {research.keyDrivers.length > 0 && (
               <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-mute">

@@ -17,6 +17,17 @@ export interface PreNewsTarget {
   inTenMinWindow: boolean;
 }
 
+export interface PreNewsBracket {
+  buyAbove: number;
+  buySl: number;
+  buyTp1: number;
+  buyTp2: number;
+  sellBelow: number;
+  sellSl: number;
+  sellTp1: number;
+  sellTp2: number;
+}
+
 export interface PreNewsResearchResult {
   symbol: DeskSymbol;
   event: EconEvent | null;
@@ -30,6 +41,7 @@ export interface PreNewsResearchResult {
   stopLoss: number | null;
   tp1: number | null;
   tp2: number | null;
+  bracket: PreNewsBracket | null;
   summaryEn: string;
   summaryKm: string;
   bullishScenario: string;
@@ -43,8 +55,8 @@ export interface PreNewsResearchResult {
 }
 
 const AiResearchSchema = z.object({
-  direction: z.enum(['BUY', 'SELL', 'WAIT']),
-  confidence: z.number().min(0).max(100),
+  direction: z.enum(['BUY', 'SELL']),
+  confidence: z.number().min(35).max(95),
   biasLabel: z.string().min(2).max(120),
   summaryEn: z.string().min(10).max(900),
   summaryKm: z.string().min(5).max(900).optional(),
@@ -60,7 +72,7 @@ const root = globalThis as typeof globalThis & {
 };
 const researchCache = (root.goldvisionNewsAiCache ??= new Map());
 
-/** Finds the next upcoming High-Impact USD release (or Medium USD fallback) and checks the T-10m trigger window. */
+/** Finds the next upcoming High-Impact USD release (or Medium USD fallback) from Forex Factory and checks the T-10m window. */
 export function findPreNewsTarget(events: readonly EconEvent[], nowSec = Math.floor(Date.now() / 1000)): PreNewsTarget | null {
   const upcomingHigh = events
     .filter((e) => e.currency === 'USD' && e.impact === 'High' && e.time >= nowSec - 120)
@@ -115,7 +127,32 @@ function calcRsi(closes: readonly number[], period = 14): number {
   return l === 0 ? (g === 0 ? 50 : 100) : 100 - 100 / (1 + g / l);
 }
 
-/** Computes ATR-clamped SL / TP1 (1.5R) / TP2 (3.0R) for a pre-news signal so levels stay disciplined. */
+/** Parses numeric Forex Factory strings like "4.25%", "180K", "-0.1%" into a plain number for comparison. */
+function parseFfNum(raw: string): number | null {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (!cleaned) return null;
+  const m = cleaned.match(/^(-?d+(?:.d+)?)s*([KMB%])?$/i);
+  if (!m) return null;
+  let val = Number(m[1]);
+  const unit = (m[2] ?? '').toUpperCase();
+  if (unit === 'K') val *= 1e3;
+  else if (unit === 'M') val *= 1e6;
+  else if (unit === 'B') val *= 1e9;
+  return Number.isFinite(val) ? val : null;
+}
+
+/** Infers directional Gold/BTC bias from Forex Factory Forecast vs Previous (higher USD hawkish data -> SELL Gold; lower -> BUY Gold). */
+export function inferForexFactoryBias(event: EconEvent | null): 'BUY' | 'SELL' | null {
+  if (!event) return null;
+  const fcst = parseFfNum(event.forecast);
+  const prev = parseFfNum(event.previous);
+  if (fcst == null || prev == null || fcst === prev) return null;
+  const isInverseUsd = /unemployment|jobless claims/i.test(event.title);
+  const usdStronger = isInverseUsd ? fcst < prev : fcst > prev;
+  return usdStronger ? 'SELL' : 'BUY';
+}
+
+/** Computes ATR-clamped SL / TP1 (1.5R) / TP2 (3.0R) for a pre-news directional signal. */
 export function buildPreNewsLevels(
   symbol: DeskSymbol,
   direction: PreNewsDirection,
@@ -139,20 +176,50 @@ export function buildPreNewsLevels(
   };
 }
 
-const SYSTEM_PROMPT = `You are an institutional macro & technical trading analyst preparing a Pre-News Research Brief (10 minutes before a major economic release).
+/** Computes a 2-sided Pre-News Bracket Plan (Buy Breakout above recent M15 high / Sell Breakout below recent M15 low). */
+export function buildPreNewsBracket(
+  symbol: DeskSymbol,
+  recentHigh: number | null,
+  recentLow: number | null,
+  price: number | null,
+  atrM15: number,
+): PreNewsBracket | null {
+  if (price == null || !(price > 0)) return null;
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const isBtc = symbol === 'BTC/USD';
+  const pad = isBtc ? Math.max(price * 0.0015, atrM15 * 0.25) : Math.max(2, atrM15 * 0.25);
+  const buyAbove = r2(Math.max(recentHigh ?? price, price) + pad);
+  const sellBelow = r2(Math.min(recentLow ?? price, price) - pad);
+  const minSl = isBtc ? price * 0.008 : 8;
+  const maxSl = isBtc ? price * 0.022 : 18;
+  const risk = Math.max(minSl, Math.min(maxSl, atrM15 > 0 ? atrM15 * 1.5 : (minSl + maxSl) / 2));
+  return {
+    buyAbove,
+    buySl: r2(buyAbove - risk),
+    buyTp1: r2(buyAbove + 1.5 * risk),
+    buyTp2: r2(buyAbove + 3.0 * risk),
+    sellBelow,
+    sellSl: r2(sellBelow + risk),
+    sellTp1: r2(sellBelow - 1.5 * risk),
+    sellTp2: r2(sellBelow - 3.0 * risk),
+  };
+}
+
+const SYSTEM_PROMPT = `You are an institutional macro & technical trading analyst preparing a Pre-News Research Brief (10 minutes before a major Forex Factory economic release).
 You are given:
-1. Upcoming USD economic release(s) with forecast and previous values.
+1. Upcoming Forex Factory USD economic release(s) with Forecast and Previous values.
 2. Latest real market headlines.
 3. Live technical snapshot (price, H1/M15 EMAs, RSI, ATR).
 
 Rules:
-- Be objective and disciplined. Only output BUY or SELL when macro headlines + forecast expectations + H1/M15 technical bias align cleanly. If the news is highly uncertain / binary coin-flip or technicals conflict, output WAIT with lower confidence.
-- Keep summaryKm in natural, clear Khmer (áž—áž¶ážŸáž¶ážáŸ’áž˜áŸ‚ážš) summarizing the pre-news research and signal bias.
+- ALWAYS output a clear directional pre-news bias: either "BUY" or "SELL" (never output "WAIT"). Base your choice on Forex Factory Forecast vs Previous, headline sentiment, and H1/M15 technical structure.
+- Adjust "confidence" honestly (e.g. 52-62 if binary/mixed news risk, 68-85 if Forex Factory forecast + headlines + H1 technicals strongly align).
+- Keep summaryKm in natural, clear Khmer (áž—áž¶ážŸáž¶ážáŸ’áž˜áŸ‚ážš) explaining why you lean BUY or SELL based on the Forex Factory data and chart.
 - Keep bullishScenario and bearishScenario concrete (e.g., "Actual below forecast -> weaker USD -> Gold rallies").
 - Return ONLY a single valid JSON object matching this exact schema:
 {
-  "direction": "BUY" | "SELL" | "WAIT",
-  "confidence": 0-100,
+  "direction": "BUY" | "SELL",
+  "confidence": 35-95,
   "biasLabel": "short 3-8 word label",
   "summaryEn": "2-3 concise sentences",
   "summaryKm": "2-3 concise sentences in Khmer",
@@ -256,6 +323,8 @@ export async function runPreNewsAiResearch(options: {
   }
 
   let livePrice: number | null = null;
+  let recentHigh: number | null = null;
+  let recentLow: number | null = null;
   let h1Bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = 'NEUTRAL';
   let m15Rsi = 50;
   let m15Atr = 0;
@@ -269,6 +338,9 @@ export async function runPreNewsAiResearch(options: {
     const h1 = h1Ds.candles;
     if (m15.length >= 20) {
       livePrice = m15.at(-1)!.close;
+      const box = m15.slice(-6);
+      recentHigh = Math.max(...box.map((c) => c.high));
+      recentLow = Math.min(...box.map((c) => c.low));
       m15Rsi = Math.round(calcRsi(m15.map((c) => c.close), 14) * 10) / 10;
       m15Atr = Math.round(calcAtr(m15, 14) * 100) / 100;
     }
@@ -284,12 +356,14 @@ export async function runPreNewsAiResearch(options: {
     // Keep going with macro-only context
   }
 
+  const ffBias = inferForexFactoryBias(target?.event ?? null);
   const relevantHeadlines: Headline[] = headlines
     .filter((h) => (symbol === 'BTC/USD' ? h.topic === 'crypto' || h.topic === 'macro' : h.topic !== 'crypto'))
     .slice(0, 10);
 
   const aiPayload = {
     symbol,
+    calendarSource: 'Forex Factory',
     cambodiaNow: cambodiaTime(nowSec),
     targetEvent: target
       ? {
@@ -300,6 +374,7 @@ export async function runPreNewsAiResearch(options: {
           minutesUntil: target.minutesUntil,
           forecast: target.event.forecast || 'n/a',
           previous: target.event.previous || 'n/a',
+          forexFactoryForecastBias: ffBias ?? 'NEUTRAL',
           concurrentEvents: target.bundle.map((b) => ({
             title: b.title,
             impact: b.impact,
@@ -310,6 +385,8 @@ export async function runPreNewsAiResearch(options: {
       : null,
     technicalSnapshot: {
       livePrice,
+      recentM15High: recentHigh,
+      recentM15Low: recentLow,
       h1Bias,
       m15Rsi,
       m15Atr,
@@ -323,16 +400,16 @@ export async function runPreNewsAiResearch(options: {
 
   const aiReply = await queryAiPanelForNews(aiPayload);
 
-  let direction: PreNewsDirection = 'WAIT';
-  let confidence = 55;
-  let biasLabel = target ? `Pre-News Watch: ${target.event.title}` : 'Macro & Technical Watch';
+  let direction: PreNewsDirection = ffBias ?? (h1Bias === 'BEARISH' ? 'SELL' : 'BUY');
+  let confidence = 58;
+  let biasLabel = target ? `Forex Factory ${direction} Lean: ${target.event.title}` : `Pre-News ${direction} Lean`;
   let summaryEn = '';
   let summaryKm = '';
   let bullishScenario = 'Weaker-than-forecast USD data typically weakens the dollar and lifts Gold/BTC.';
   let bearishScenario = 'Stronger-than-forecast USD data typically strengthens the dollar and pressures Gold/BTC.';
   let keyDrivers: string[] = relevantHeadlines.slice(0, 3).map((h) => h.title);
-  let riskNote = 'High-impact news causes sudden spread widening and slippage. Use small lot sizes and strict SL.';
-  let provider = 'Deterministic Macro Engine';
+  let riskNote = 'High-impact Forex Factory news causes sudden spread widening and slippage. Use small lot sizes and strict SL.';
+  let provider = 'Forex Factory + Technical Engine';
   let model = 'technical-macro-fallback';
 
   if (aiReply) {
@@ -349,21 +426,16 @@ export async function runPreNewsAiResearch(options: {
     provider = aiReply.provider;
     model = aiReply.model;
   } else {
-    if (h1Bias === 'BULLISH' && m15Rsi >= 45 && m15Rsi <= 66) {
-      direction = 'BUY';
-      confidence = 64;
-      biasLabel = 'Bullish Pre-News Structure';
-    } else if (h1Bias === 'BEARISH' && m15Rsi <= 55 && m15Rsi >= 34) {
-      direction = 'SELL';
-      confidence = 64;
-      biasLabel = 'Bearish Pre-News Structure';
+    if (ffBias && ((ffBias === 'BUY' && h1Bias === 'BULLISH') || (ffBias === 'SELL' && h1Bias === 'BEARISH'))) {
+      confidence = 68;
     }
     const evLabel = target ? `${target.event.title} (Fcst ${target.event.forecast || '-'} vs Prev ${target.event.previous || '-'})` : 'upcoming USD macro flow';
-    summaryEn = `Pre-news technical bias on ${symbol} is ${h1Bias} (M15 RSI ${m15Rsi}, ATR ${m15Atr}) ahead of ${evLabel}. Expect two-way volatility at release.`;
-    summaryKm = `áž“áž·áž“áŸ’áž“áž¶áž€áž¶ážšáž”áž…áŸ’áž…áŸáž€áž‘áŸážŸáž˜áž»áž“áž–áŸážáŸŒáž˜áž¶áž“ážŸáž˜áŸ’ážšáž¶áž”áŸ‹ ${symbol} áž‚ážº ${h1Bias} (M15 RSI ${m15Rsi}) áž˜áž»áž“áž–áŸáž›áž…áŸáž‰ ${evLabel}áŸ” áž”áŸ’ážšáž™áŸážáŸ’áž“áž€áž¶ážšážšáŸ†áž‡áž½áž›ážáž˜áŸ’áž›áŸƒážáŸ’áž›áž¶áŸ†áž„ áž“áž·áž„ Spread áž’áŸ†áž–áŸáž›áž…áŸáž‰áž–áŸážáŸŒáž˜áž¶áž“áŸ”`;
+    summaryEn = `Forex Factory forecast + technical bias leans ${direction} on ${symbol} (H1 ${h1Bias}, M15 RSI ${m15Rsi}) ahead of ${evLabel}. Use the Bracket Plan below if actual data surprises.`;
+    summaryKm = `áž•áŸ’áž¢áŸ‚áž€áž›áž¾áž‘áž·áž“áŸ’áž“áž“áŸáž™ Forex Factory áž“áž·áž„áž”áž…áŸ’áž…áŸáž€áž‘áŸážŸ áž“áž·áž“áŸ’áž“áž¶áž€áž¶ážšáž˜áž»áž“áž–áŸážáŸŒáž˜áž¶áž“ážŸáž˜áŸ’ážšáž¶áž”áŸ‹ ${symbol} áž‘áŸ„ážšáž‘áŸ… ${direction} (H1 ${h1Bias}, M15 RSI ${m15Rsi}) áž˜áž»áž“áž–áŸáž›áž…áŸáž‰ ${evLabel}áŸ” áž”áŸ’ážšáž¾ Bracket Plan ážáž¶áž„áž€áŸ’ážšáŸ„áž˜áž”áž¾áž›áŸážáž–áž·ážáž…áŸáž‰áž•áŸ’áž‘áž»áž™áž–áž¸áž€áž¶ážšáž–áŸ’áž™áž¶áž€ážšážŽáŸáŸ”`;
   }
 
   const levels = buildPreNewsLevels(symbol, direction, livePrice, m15Atr);
+  const bracket = buildPreNewsBracket(symbol, recentHigh, recentLow, livePrice, m15Atr);
   const result: PreNewsResearchResult = {
     symbol,
     event: target?.event ?? null,
@@ -374,11 +446,12 @@ export async function runPreNewsAiResearch(options: {
     confidence,
     biasLabel,
     ...levels,
+    bracket,
     summaryEn,
     summaryKm,
     bullishScenario,
     bearishScenario,
-    keyDrivers: keyDrivers.length ? keyDrivers : ['Monitoring live USD macro headlines and technical levels.'],
+    keyDrivers: keyDrivers.length ? keyDrivers : ['Monitoring live Forex Factory USD releases and headlines.'],
     riskNote,
     provider,
     model,
