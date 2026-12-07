@@ -69,6 +69,7 @@ function compact(v: number) {
 const ALERT_KEY = 'goldvision_alerts_v1';
 const NEWS_KEY = 'goldvision_chart_news_v1';
 const FOOTPRINT_KEY = 'goldvision_chart_footprint_v1';
+const FVG_KEY = 'gv:fvg';
 const COOLDOWN_BARS = 8;
 
 type Mark = { time: number; closeTime: number; action: 'BUY' | 'SELL'; price: number };
