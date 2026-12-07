@@ -18,7 +18,7 @@ export interface FvgZone {
  * Detects active (unmitigated) 3-bar ICT Fair Value Gaps (FVG) with displacement >= 0.55 ATR and gap >= 0.25 ATR.
  * Pure & fast: runs directly on the visible chart candles on any timeframe (M1, M5, M15, H1, H4, D1).
  */
-export function detectFvgZones(bars: readonly OHLCVCandle[], maxZones = 8): FvgZone[] {
+export function detectFvgZones(bars: readonly OHLCVCandle[], maxZones = 4): FvgZone[] {
   if (bars.length < 20) return [];
   const atrArr = new Float64Array(bars.length);
   let a = 0;
@@ -32,7 +32,7 @@ export function detectFvgZones(bars: readonly OHLCVCandle[], maxZones = 8): FvgZ
   }
 
   const active: FvgZone[] = [];
-  const start = Math.max(15, bars.length - 260);
+  const start = Math.max(15, bars.length - 40);
   for (let i = start; i < bars.length; i++) {
     const c0 = bars[i - 2]!;
     const c1 = bars[i - 1]!;
@@ -93,7 +93,7 @@ export function useFvgOverlay(input: {
 }) {
   const { host, chart, series, bars, offset, enabled } = input;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const zones = useMemo(() => (enabled ? detectFvgZones(bars, 8) : []), [bars, enabled]);
+  const zones = useMemo(() => (enabled ? detectFvgZones(bars, 4) : []), [bars, enabled]);
   const stamp = `${enabled ? 1 : 0}:${offset}:${zones.length}:${zones.at(-1)?.startTime ?? 0}:${bars.at(-1)?.close ?? 0}`;
   const live = useRef({ bars, zones, offset, enabled, stamp });
 
@@ -143,14 +143,20 @@ export function useFvgOverlay(input: {
       ctx.rect(0, 0, right, bottom);
       ctx.clip();
 
+      const lastBarTime = l.bars.at(-1)?.time;
+      const lastBarX = lastBarTime != null ? ts.timeToCoordinate((lastBarTime + CAMBODIA_SHIFT) as Time) : null;
+      const spacing = ts.options().barSpacing || 8;
+      const maxX2 = lastBarX !== null ? Math.min(right - 4, lastBarX + spacing * 4) : right - 4;
+
       for (const z of l.zones) {
         const yTop = s.priceToCoordinate(z.top + l.offset);
         const yBot = s.priceToCoordinate(z.bottom + l.offset);
         if (yTop === null || yBot === null) continue;
 
         const rawX = ts.timeToCoordinate((z.startTime + CAMBODIA_SHIFT) as Time);
-        const x1 = rawX === null ? 0 : Math.max(0, Math.min(right, rawX));
-        const width = right - x1;
+        const x1 = rawX === null ? 0 : Math.max(0, Math.min(maxX2, rawX));
+        const x2 = Math.min(right - 4, Math.max(x1 + 36, maxX2));
+        const width = x2 - x1;
         if (width <= 2) continue;
 
         const topPx = Math.min(yTop, yBot);
@@ -174,18 +180,18 @@ export function useFvgOverlay(input: {
           ctx.setLineDash([4, 4]);
           ctx.beginPath();
           ctx.moveTo(x1, yMid);
-          ctx.lineTo(right, yMid);
+          ctx.lineTo(x2, yMid);
           ctx.stroke();
           ctx.setLineDash([]);
         }
 
-        // Right-aligned subtle label
+        // Right-aligned subtle label inside bounded box
         if (boxH >= 12 && width >= 44) {
           ctx.font = '600 10px var(--font-inter), Inter, sans-serif';
           ctx.fillStyle = isBuy ? 'rgba(74, 222, 128, 0.90)' : 'rgba(248, 113, 113, 0.90)';
           ctx.textAlign = 'right';
           ctx.textBaseline = 'middle';
-          ctx.fillText(isBuy ? 'FVG +' : 'FVG -', right - 6, yMid);
+          ctx.fillText(isBuy ? 'FVG +' : 'FVG -', x2 - 6, yMid);
         }
       }
 
