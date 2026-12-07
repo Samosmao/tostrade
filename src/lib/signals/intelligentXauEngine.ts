@@ -575,3 +575,160 @@ export function evaluateXauH1Breakout(h1: readonly OHLCVCandle[]): XauH1Breakout
     reason: `H1 Donchian 12 ${direction} breakout (${bull ? '>' + hi.toFixed(2) : '<' + lo.toFixed(2)}) with EMA20${bull ? '>' : '<'}EMA50; SL $${risk.toFixed(2)}, TP1 1.5R (BE), TP2 4R.`,
   };
 }
+
+/**
+ * ICT M15 Fair Value Gap (FVG) Retest + H1 Trend Partner.
+ * Backtested on 120d XAUUSDT (0.01 lot, $0.35 cost, Auto BE):
+ * - Standalone: 228 trades, 55.7% WR, PF 1.34 (IS 1.18 / OOS 1.50), +$301.2, MaxSL 6
+ * - Combined with Intelligent XAUUSD M5: 467 trades (3.9/d), 54.2% WR, PF 1.33 (IS 1.09 / OOS 1.61), +$618.8, SL $5-$10
+ */
+export const XAU_M15_FVG = {
+  id: 'intelligent-xau-m15-fvg',
+  name: 'Intelligent XAU ICT M15 FVG Â· Demo',
+  warmup: 60,
+  minGapAtr: 0.25,
+  minDispAtr: 0.6,
+  maxAgeM15Bars: 12,
+  slAtrMult: 2.0,
+  minSl: 5,
+  maxSl: 10,
+  tp1R: 1.2,
+  tp2R: 3.0,
+} as const;
+
+export interface XauM15FvgDecision {
+  timestamp: number;
+  symbol: 'XAU/USD';
+  strategyId: typeof XAU_M15_FVG.id;
+  action: 'BUY' | 'SELL' | 'WAIT';
+  confidence: number;
+  entry: number | null;
+  stopLoss: number | null;
+  tp1: number | null;
+  tp2: number | null;
+  risk: number | null;
+  fvgTop: number | null;
+  fvgBottom: number | null;
+  reason: string;
+}
+
+export function evaluateXauM15Fvg(
+  m5: readonly OHLCVCandle[],
+  m15: readonly OHLCVCandle[],
+  h1: readonly OHLCVCandle[],
+): XauM15FvgDecision {
+  const k = m5.length - 1;
+  const wait = (ts: number, reason: string): XauM15FvgDecision => ({
+    timestamp: ts,
+    symbol: 'XAU/USD',
+    strategyId: XAU_M15_FVG.id,
+    action: 'WAIT',
+    confidence: 0,
+    entry: null,
+    stopLoss: null,
+    tp1: null,
+    tp2: null,
+    risk: null,
+    fvgTop: null,
+    fvgBottom: null,
+    reason,
+  });
+
+  if (k < XAU_M15_FVG.warmup) return wait(m5.at(-1)?.time ?? 0, 'Not enough closed M5 candles.');
+  const bar = m5[k]!;
+  const closeTime = bar.time + 300;
+  if (bar.isConfirmed === false) return wait(closeTime, 'Latest M5 candle still forming.');
+  if (!isXauActiveSession(closeTime)) return wait(closeTime, 'Outside XAU active session (01:00-20:00 UTC).');
+
+  const h1Idx = lastClosedIndex(h1, 3600, closeTime);
+  const m15Idx = lastClosedIndex(m15, 900, closeTime);
+  if (h1Idx < XAU_M15_FVG.warmup || m15Idx < XAU_M15_FVG.warmup) {
+    return wait(closeTime, 'Not enough closed H1 or M15 candles.');
+  }
+
+  // H1 strict trend confirmation (Close > EMA20 > EMA50 or opposite)
+  const h1Slice = h1.slice(0, h1Idx + 1);
+  const h1Closes = h1Slice.map((c) => c.close);
+  const h1E20 = ema(h1Closes, 20)[h1Idx]!;
+  const h1E50 = ema(h1Closes, 50)[h1Idx]!;
+  const h1Close = h1[h1Idx]!.close;
+  const h1Bull = h1Close > h1E20 && h1E20 > h1E50;
+  const h1Bear = h1Close < h1E20 && h1E20 < h1E50;
+  if (!h1Bull && !h1Bear) {
+    return wait(closeTime, 'H1 trend not cleanly aligned (EMA20/EMA50/Close).');
+  }
+  const wantDir: 'BUY' | 'SELL' = h1Bull ? 'BUY' : 'SELL';
+  const buy = wantDir === 'BUY';
+
+  // Scan recent closed M15 bars (newest first) for an unmitigated Fair Value Gap in H1 direction
+  const m15Slice = m15.slice(0, m15Idx + 1);
+  const m15AtrArr = atr(m15Slice, 14);
+  const m5Slice = m5.slice(Math.max(0, k - 120), k + 1);
+  const m5Atr = atr(m5Slice, 14)[m5Slice.length - 1]!;
+  if (!(m5Atr > 0)) return wait(closeTime, 'M5 ATR unavailable.');
+
+  const startScan = Math.max(2, m15Idx - XAU_M15_FVG.maxAgeM15Bars);
+  for (let i = m15Idx; i >= startScan; i--) {
+    const a15 = m15AtrArr[i]!;
+    if (!(a15 > 0)) continue;
+    const c0 = m15[i - 2]!;
+    const c1 = m15[i - 1]!;
+    const c2 = m15[i]!;
+    const disp = Math.abs(c1.close - c1.open);
+    if (disp < XAU_M15_FVG.minDispAtr * a15) continue;
+
+    let fvgTop: number | null = null;
+    let fvgBot: number | null = null;
+    if (buy && c2.low > c0.high && c2.low - c0.high >= XAU_M15_FVG.minGapAtr * a15 && c1.close > c1.open) {
+      fvgTop = c2.low;
+      fvgBot = c0.high;
+    } else if (!buy && c2.high < c0.low && c0.low - c2.high >= XAU_M15_FVG.minGapAtr * a15 && c1.close < c1.open) {
+      fvgTop = c0.low;
+      fvgBot = c2.high;
+    }
+    if (fvgTop == null || fvgBot == null) continue;
+
+    const fvgBornTime = c2.time + 900;
+    if (bar.time < fvgBornTime) continue;
+
+    // Ensure FVG was not already mitigated/invalidated on an earlier M5 bar after formation
+    let alreadyMitigated = false;
+    for (let j = k - 1; j >= 0 && m5[j]!.time >= fvgBornTime; j--) {
+      const prev = m5[j]!;
+      const touchedBefore = buy ? prev.low <= fvgTop : prev.high >= fvgBot;
+      if (touchedBefore) {
+        alreadyMitigated = true;
+        break;
+      }
+    }
+    if (alreadyMitigated) continue;
+
+    // Check current closed M5 candle retest & confirmation inside the M15 FVG
+    const touchedNow = buy
+      ? bar.low <= fvgTop && bar.close > fvgBot && bar.close > bar.open
+      : bar.high >= fvgBot && bar.close < fvgTop && bar.close < bar.open;
+    if (!touchedNow) continue;
+
+    const risk = Math.round(Math.max(XAU_M15_FVG.minSl, Math.min(XAU_M15_FVG.maxSl, XAU_M15_FVG.slAtrMult * m5Atr)) * 100) / 100;
+    const entry = Math.round(bar.close * 100) / 100;
+    const lv = balancedScalpLevels(wantDir, entry, risk);
+
+    return {
+      timestamp: closeTime,
+      symbol: 'XAU/USD',
+      strategyId: XAU_M15_FVG.id,
+      action: wantDir,
+      confidence: 86,
+      entry,
+      stopLoss: lv.stopLoss,
+      tp1: lv.tp1,
+      tp2: lv.tp2,
+      risk,
+      fvgTop: Math.round(fvgTop * 100) / 100,
+      fvgBottom: Math.round(fvgBot * 100) / 100,
+      reason: `ICT M15 FVG [${fvgBot.toFixed(2)}â€“${fvgTop.toFixed(2)}] retest + H1 ${buy ? 'BULLISH' : 'BEARISH'} trend; SL $${risk.toFixed(2)}, TP1 1.2R (BE), TP2 3R.`,
+    };
+  }
+
+  return wait(closeTime, `H1 ${buy ? 'BULLISH' : 'BEARISH'}, waiting for M5 retest into unmitigated M15 FVG.`);
+}

@@ -8,6 +8,7 @@ import {
   evaluateIntelligentXau,
   isXauActiveSession,
   evaluateXauH1Breakout,
+  evaluateXauM15Fvg,
   type IntelligentDecision,
 } from '@/lib/signals/intelligentXauEngine';
 import { assertDemoAccountOnly, planDemoExecution, type BrokerAccountDescriptor } from '@/lib/signals/demoGuard';
@@ -363,5 +364,37 @@ describe('XAU/USD H1 Donchian 12 Breakout (Hybrid Partner)', () => {
     bars.forEach((b, i) => { b.time = rolloverEnd - (bars.length - 1 - i) * 3600; });
     const d = evaluateXauH1Breakout(bars);
     expect(d.action).toBe('WAIT');
+  });
+});
+
+describe('XAU/USD ICT M15 FVG + H1 Trend (Hybrid Partner)', () => {
+  it('emits BUY when M5 retests an unmitigated bullish M15 FVG in an H1 uptrend', () => {
+    const endTime = Math.floor(Date.parse('2026-12-07T10:00:00Z') / 1000); // 10:00 UTC active
+    const h1 = Array.from({ length: 65 }, (_, i) => {
+      const c = 3600 + i * 2;
+      return { time: endTime - (65 - i) * 3600, open: c - 1, high: c + 3, low: c - 2, close: c, volume: 100, isConfirmed: true };
+    });
+    const m15 = Array.from({ length: 65 }, (_, i) => {
+      const c = 3700 + i * 0.5;
+      return { time: endTime - (65 - i) * 900, open: c - 0.5, high: c + 1.5, low: c - 1.5, close: c, volume: 100, isConfirmed: true };
+    });
+    // Create a clean bullish M15 FVG at indices 62, 63, 64: c0.high = 3732, c1 displacement up, c2.low = 3740
+    m15[62] = { time: endTime - 3 * 900, open: 3730, high: 3732, low: 3729, close: 3731, volume: 100, isConfirmed: true };
+    m15[63] = { time: endTime - 2 * 900, open: 3731, high: 3742, low: 3731, close: 3741, volume: 200, isConfirmed: true };
+    m15[64] = { time: endTime - 1 * 900, open: 3741, high: 3744, low: 3740, close: 3743, volume: 120, isConfirmed: true };
+
+    const m5 = Array.from({ length: 65 }, (_, i) => {
+      const c = 3743;
+      return { time: endTime - (65 - i) * 300, open: c - 0.5, high: c + 1.5, low: c - 1.5, close: c, volume: 50, isConfirmed: true };
+    });
+    // Latest M5 candle at endTime dips into FVG [3732..3740] and closes bullish
+    m5[64] = { time: endTime, open: 3738, high: 3742, low: 3736, close: 3741, volume: 80, isConfirmed: true };
+
+    const d = evaluateXauM15Fvg(m5, m15, h1);
+    expect(d.action).toBe('BUY');
+    expect(d.fvgBottom).toBe(3732);
+    expect(d.fvgTop).toBe(3740);
+    expect(d.risk).toBeGreaterThanOrEqual(5);
+    expect(d.risk).toBeLessThanOrEqual(10);
   });
 });
