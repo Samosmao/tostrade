@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlignJustify, Footprints, Bell, BellOff, Eraser, Minus, MousePointer2, MoveUpRight, Newspaper, Slash, Square, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
+import { AlignJustify, Footprints, Layers, Bell, BellOff, Eraser, Minus, MousePointer2, MoveUpRight, Newspaper, Slash, Square, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
 import { computeConfluence } from '@/lib/indicators/confluence';
 import { TIMEFRAME_METADATA } from '@/types/market';
 import {
@@ -31,6 +31,7 @@ import { cambodiaTime } from '@/lib/news/newsService';
 import { untilLabel, useNews } from './NewsView';
 import { useChartDrawings, type ChartGuide, type DrawTool } from './useChartDrawings';
 import { FOOTPRINT_NUMBERS_SPACING, useFootprint } from './useFootprint';
+import { useFvgOverlay } from './useFvgOverlay';
 
 export const CLEAN_TIMEFRAMES: Timeframe[] = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
 
@@ -144,9 +145,11 @@ export function CleanChart({
   const [confirmClear, setConfirmClear] = useState(false);
   const [showNews, setShowNews] = useState(true);
   const [footprint, setFootprint] = useState(false);
+  const [showFvg, setShowFvg] = useState(true);
   const spacingBefore = useRef<number | null>(null);
   useEffect(() => { try { setFootprint(localStorage.getItem(FOOTPRINT_KEY) === '1'); } catch { /* ignore */ } }, []);
   useEffect(() => { try { setShowNews(localStorage.getItem(NEWS_KEY) !== '0'); } catch { /* ignore */ } }, []);
+  useEffect(() => { try { setShowFvg(localStorage.getItem(FVG_KEY) !== '0'); } catch { /* ignore */ } }, []);
   const { data: news } = useNews();
   // High-impact US releases as vertical lines: the ones that move gold and, less so, bitcoin.
   const guides = useMemo<ChartGuide[]>(() => (showNews ? (news?.events ?? []).filter((e) => e.impact === 'High' && e.currency === 'USD')
@@ -200,6 +203,8 @@ export function CleanChart({
 
   // After the chart exists: the member's own drawings, painted on a canvas over the candles.
   const draw = useChartDrawings({ host, chart, series: candles, bars, timeframe, symbol, offset, owner: user?.email ?? user?.username ?? 'member', guides });
+  // ICT Fair Value Gap (FVG) zones painted under footprint & drawings.
+  const fvg = useFvgOverlay({ host, chart, series: candles, bars, offset, enabled: showFvg });
   // Footprint: buy and sell volume per price row, painted on its own canvas under the drawings.
   const fp = useFootprint({ host, chart, series: candles, bars, timeframe, symbol, offset, provider: data?.provider, enabled: footprint });
   // Numbers only fit beside a wide candle, so turning the footprint on zooms in and turning it off zooms back.
@@ -222,6 +227,11 @@ export function CleanChart({
     const next = !footprint;
     setFootprint(next);
     try { localStorage.setItem(FOOTPRINT_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+  };
+  const toggleFvg = () => {
+    const next = !showFvg;
+    setShowFvg(next);
+    try { localStorage.setItem(FVG_KEY, next ? '1' : '0'); } catch { /* ignore */ }
   };
   const footprintNote = !footprint ? '' : !fp.supported ? 'Footprint needs M5 or higher'
     : fp.isError ? 'Footprint data unavailable. Retrying...'
@@ -350,6 +360,10 @@ export function CleanChart({
           className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md border-l border-line px-2.5 text-xs font-medium ${footprint ? 'bg-brand/15 text-brand' : 'text-mute hover:text-ink'}`}>
           <Footprints className="h-3.5 w-3.5" /> Footprint
         </button>
+        <button type="button" onClick={toggleFvg} aria-pressed={showFvg} title="ICT Fair Value Gap (FVG) unmitigated zones"
+          className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${showFvg ? 'bg-brand/15 text-brand' : 'text-mute hover:text-ink'}`}>
+          <Layers className="h-3.5 w-3.5" /> FVG{showFvg && fvg.count > 0 ? ` (${fvg.count})` : ''}
+        </button>
         {draw.selected && (
           <button type="button" onClick={draw.removeSelected} className="flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-down hover:bg-down/10">
             <Trash2 className="h-3.5 w-3.5" /> Delete
@@ -369,6 +383,7 @@ export function CleanChart({
       {/* In fill mode the chart is whatever is left after the header rows, so the card can never be taller than the screen. */}
       <div className={fill ? 'relative min-h-[240px] flex-1' : 'relative'} style={fill ? undefined : { height }}>
         <div ref={host} className="absolute inset-0" />
+        <canvas ref={fvg.canvasRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-[3]" />
         <canvas ref={fp.canvasRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-[4]" />
         {footprintNote && (
           <p className="pointer-events-none absolute left-3 z-[6] max-w-[80%] truncate rounded-md border border-line bg-panel/90 px-2 py-1 text-[11px] text-mute" style={{ bottom: 'calc(18% + 32px)' }} role="status">{footprintNote}</p>
