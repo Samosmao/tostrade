@@ -100,7 +100,8 @@ async function manage(link: Link): Promise<void> {
   const snap: TradeSnapshot = await tradeSnapshot(c);
 
   // Explicit DEMO allowlist verified by the owner. Any account NOT on this allowlist stays FAIL-CLOSED.
-  const VERIFIED_DEMO_ACCOUNTS = new Set(['30000259545', '31000239715', '28000217200', '31000239441', '28000214494']);
+  const VERIFIED_DEMO_ACCOUNTS = new Set(['30000259545', '31000239715', '28000217200', '31000239441', '28000214494',
+  '31000296839']);
   const isVerifiedDemo = VERIFIED_DEMO_ACCOUNTS.has(link.exnessAccountId);
   const gate = isVerifiedDemo
     ? { ok: true as const, reason: '' }
