@@ -20,7 +20,7 @@ async function view() {
   const users = await prisma.user.findMany({
     orderBy: [{ role: 'asc' }, { createdAt: 'asc' }], take: 500,
     select: { id: true, fullName: true, email: true, role: true, status: true, autoTradeAccess: true, autoTradeMaxLot: true, autoTradeDailyLossPct: true,
-      tradingAccounts: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, accountNumber: true, serverName: true, accountMode: true, liveExecutionEnabled: true } } },
+      tradingAccounts: { orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }], take: 1, select: { id: true, accountNumber: true, serverName: true, accountMode: true, liveExecutionEnabled: true } } },
   });
   const ids = users.flatMap((u) => u.tradingAccounts.map((a) => a.id));
   const settings = ids.length ? await prisma.autoTradeSetting.findMany({ where: { accountId: { in: ids } }, select: { accountId: true, mode: true, lastSeenAt: true, riskAcceptedAt: true } }) : [];
