@@ -150,6 +150,7 @@ export async function POST(req: NextRequest) {
       fullName: fullName.trim(),
       email: normalizedEmail,
       passwordHash,
+      mustChangePassword: true,
       role,
       status,
       aiAccessAllowed,

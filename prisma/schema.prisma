@@ -31,6 +31,7 @@ model User {
   fullName             String
   email                String        @unique
   passwordHash         String
+  mustChangePassword   Boolean       @default(false)
   role                 UserRole      @default(USER)
   status               AccountStatus @default(ACTIVE)
   mfaEnabled           Boolean       @default(false)

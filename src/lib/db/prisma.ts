@@ -22,6 +22,7 @@ export interface SafeSerializedUser {
   role: 'SUPER_ADMIN' | 'ADMIN' | 'USER';
   status: 'ACTIVE' | 'SUSPENDED' | 'DISABLED';
   mfaEnabled: boolean;
+  mustChangePassword: boolean;
   aiQuotaOverride: number | null;
   aiAccessAllowed: boolean;
   createdAt: string;
@@ -42,6 +43,7 @@ export function toSafeUser(user: User): SafeSerializedUser {
     role: user.role,
     status: user.status,
     mfaEnabled: user.mfaEnabled,
+    mustChangePassword: Boolean(user.mustChangePassword),
     aiQuotaOverride: user.aiQuotaOverride,
     aiAccessAllowed: user.aiAccessAllowed,
     createdAt: user.createdAt.toISOString(),

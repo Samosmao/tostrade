@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { LoginScreen } from './LoginScreen';
+import { ChangePasswordScreen } from './ChangePasswordScreen';
 import { LogoMark } from '@/components/brand/Logo';
 
 export interface AuthenticatedClientUser {
@@ -11,6 +12,7 @@ export interface AuthenticatedClientUser {
   username: string;
   role: 'SUPER_ADMIN' | 'ADMIN' | 'USER' | string;
   status?: string;
+  mustChangePassword?: boolean;
 }
 
 interface AuthContextValue {
@@ -59,7 +61,7 @@ function readLastUser(): AuthenticatedClientUser | null {
 }
 function saveLastUser(u: AuthenticatedClientUser | null): void {
   try {
-    if (u) localStorage.setItem(LAST_USER_KEY, JSON.stringify({ id: u.id, fullName: u.fullName, email: u.email, username: u.username, role: u.role, status: u.status }));
+    if (u) localStorage.setItem(LAST_USER_KEY, JSON.stringify({ id: u.id, fullName: u.fullName, email: u.email, username: u.username, role: u.role, status: u.status, mustChangePassword: Boolean(u.mustChangePassword) }));
     else localStorage.removeItem(LAST_USER_KEY);
   } catch { /* private mode: the app simply waits for the server */ }
 }
@@ -114,6 +116,19 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
           saveLastUser(u);
           setBootstrapAvailable(false);
         }}
+      />
+    );
+  }
+
+  if (user.mustChangePassword) {
+    return (
+      <ChangePasswordScreen
+        user={user}
+        onChanged={(updated) => {
+          setUser(updated);
+          saveLastUser(updated);
+        }}
+        onLogout={logout}
       />
     );
   }

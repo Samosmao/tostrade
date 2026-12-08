@@ -6,6 +6,7 @@ import { useAuth } from '@/components/auth/LoginGate';
 import { useAppStore } from '@/lib/store/useAppStore';
 import { AutoTradeCard } from './AutoTradeCard';
 import { ExnessLinkCard } from './ExnessLinkCard';
+import { ChangePasswordCard } from './ChangePasswordCard';
 import { InstallAppCard } from '@/components/pwa/InstallApp';
 import { NotificationsCard } from '@/components/pwa/NotificationsCard';
 import { BUILTIN_STRATEGY_PRESETS } from '@/lib/strategies/presets';
@@ -54,6 +55,8 @@ export function SettingsPanel() {
           </Row>
         </div>
       </div>
+
+      <ChangePasswordCard />
 
       <div className="gv-card px-5">
         <h2 className="pt-4 text-xs font-semibold uppercase tracking-wider text-mute">Trading</h2>
