@@ -99,19 +99,23 @@ async function manage(link: Link): Promise<void> {
   const c = credentials(link);
   const snap: TradeSnapshot = await tradeSnapshot(c);
 
-  // Explicit DEMO allowlist verified by the owner. Any account NOT on this allowlist stays FAIL-CLOSED.
-  const VERIFIED_DEMO_ACCOUNTS = new Set(['30000259545', '31000239715', '28000217200', '31000239441', '28000214494',
-  '31000296839']);
-  const isVerifiedDemo = VERIFIED_DEMO_ACCOUNTS.has(link.exnessAccountId);
-  const gate = isVerifiedDemo
+  // Admin-controlled AutoTrade gate (NONE / DEMO / LIVE) from the Super Admin panel.
+  const VERIFIED_DEMO_ACCOUNTS = new Set(['30000259545', '31000239715', '28000217200', '31000239441', '28000214494', '31000296839']);
+  const isKnownDemo = VERIFIED_DEMO_ACCOUNTS.has(link.exnessAccountId) || /demo|trial/i.test(link.accountName ?? '');
+  const access = link.user.autoTradeAccess ?? 'NONE';
+  const gate = access === 'LIVE'
     ? { ok: true as const, reason: '' }
-    : { ok: false as const, reason: 'Exness API account is not in the verified DEMO allowlist; execution blocked.' };
+    : access === 'DEMO'
+      ? (isKnownDemo
+        ? { ok: true as const, reason: '' }
+        : { ok: false as const, reason: 'Admin enabled DEMO access only. Connect a Demo account or ask the admin for LIVE access.' })
+      : { ok: false as const, reason: 'Auto trade is not enabled for your account yet. Ask the admin to enable it.' };
   const maxLot = link.user.autoTradeMaxLot ?? DEFAULT_MAX_LOT;
   const lossLimit = link.user.autoTradeDailyLossPct ?? DEFAULT_DAILY_LOSS_PCT;
   const dayKey = cambodiaDayKey(now);
   const dayStartEquity = setting.dayKey === dayKey && setting.dayStartEquity ? setting.dayStartEquity : snap.equity;
   const halted = dailyLossReached(dayStartEquity, snap.equity, lossLimit);
-  await prisma.tradingAccount.update({ where: { id: accountId }, data: { balance: snap.balance, equity: snap.equity, lastSyncedAt: now, accountMode: isVerifiedDemo ? 'DEMO' : 'LIVE', liveExecutionEnabled: false } });
+  await prisma.tradingAccount.update({ where: { id: accountId }, data: { balance: snap.balance, equity: snap.equity, lastSyncedAt: now, accountMode: isKnownDemo ? 'DEMO' : 'LIVE', liveExecutionEnabled: access === 'LIVE' } });
 
   // --- follow what this desk already sent ---------------------------------
   const tracked = active.filter((o) => o.status !== 'QUEUED');
