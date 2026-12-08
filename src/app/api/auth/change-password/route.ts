@@ -80,11 +80,11 @@ export async function POST(req: NextRequest) {
     action: 'USER_PASSWORD_CHANGED',
     targetType: 'User',
     targetId: updated.id,
-    summary: dbActor.user.mustChangePassword
-      ? 'User replaced temporary password on first login.'
-      : 'User changed password from Settings.',
+    outcome: 'SUCCESS',
     ipAddress: ip,
-    userAgent: req.headers.get('user-agent') ?? undefined,
+    metadata: {
+      replacedTemporary: Boolean(dbActor.user.mustChangePassword),
+    },
   }).catch(() => null);
 
   const safeUser = toSafeUser(updated);
