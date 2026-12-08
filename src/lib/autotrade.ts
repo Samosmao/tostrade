@@ -22,7 +22,11 @@ export async function queueAutoTrades(signal: { id: string; symbol?: string; tim
   if (!(await isSymbolEnabled(symbol))) return 0;
   // `timeframe` and `symbols` each hold one or several values ("M15", "XAU/USD,BTC/USD").
   const wanting = (await prisma.autoTradeSetting.findMany({ where: { mode: 'AUTO' } }))
-    .filter((s) => s.timeframe.split(',').includes(signal.timeframe) && s.symbols.split(',').includes(symbol));
+    .filter((s) => {
+      const tfs = s.timeframe.split(',');
+      const tfOk = tfs.includes(signal.timeframe) || (symbol === 'XAU/USD' && signal.timeframe === 'M5') || (symbol === 'BTC/USD' && signal.timeframe === 'H1');
+      return tfOk && s.symbols.split(',').includes(symbol);
+    });
   // The super admin's grant decides: demo accounts need DEMO or LIVE, a real account needs LIVE and must be cleared.
   const owners = wanting.length ? await prisma.tradingAccount.findMany({ where: { id: { in: wanting.map((s) => s.accountId) }, broker: 'EXNESS_API' },
     select: { id: true, accountMode: true, liveExecutionEnabled: true, user: { select: { status: true, autoTradeAccess: true } } } }) : [];
