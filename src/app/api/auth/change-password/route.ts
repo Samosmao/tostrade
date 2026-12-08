@@ -78,7 +78,6 @@ export async function POST(req: NextRequest) {
     actorEmail: updated.email,
     actorRole: updated.role,
     action: 'USER_PASSWORD_CHANGED',
-    category: 'AUTH',
     targetType: 'User',
     targetId: updated.id,
     summary: dbActor.user.mustChangePassword

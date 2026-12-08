@@ -228,7 +228,7 @@ export async function PATCH(
       where: { id: targetUser.id },
       data: {
         passwordHash,
-        mustChangePassword: targetUser.id !== actor.user.id,
+        mustChangePassword: targetUser.id !== actor.id,
         failedLoginAttempts: 0,
         lockedUntil: null,
       },
