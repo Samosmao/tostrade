@@ -37,12 +37,15 @@ export function useAuth() {
   return useContext(AuthContext);
 }
 
-export function FullScreenLoader({ label = 'Loading' }: { label?: string }) {
+export function FullScreenLoader({ label = 'Loading...' }: { label?: string }) {
   return (
     <div className="grid min-h-screen place-items-center bg-canvas">
       <div className="flex flex-col items-center gap-4 text-sm text-mute">
-        <LogoMark className="h-10 w-10 animate-pulse" />
-        <span>{label}</span>
+        <div className="relative grid h-16 w-16 place-items-center">
+          <div className="absolute inset-0 rounded-full border-2 border-brand/20 border-t-brand animate-spin" />
+          <LogoMark className="h-8 w-8" />
+        </div>
+        <span className="text-xs font-medium tracking-wide text-mute">{label}</span>
       </div>
     </div>
   );
@@ -108,7 +111,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
     await fetchSession();
   }, [fetchSession]);
 
-  if (checking) return <FullScreenLoader label="Checking your session" />;
+  if (checking) return <FullScreenLoader label="Loading..." />;
 
   if (!user) {
     return (
