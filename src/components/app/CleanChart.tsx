@@ -32,6 +32,7 @@ import { untilLabel, useNews } from './NewsView';
 import { useChartDrawings, type ChartGuide, type DrawTool } from './useChartDrawings';
 import { FOOTPRINT_NUMBERS_SPACING, useFootprint } from './useFootprint';
 import { useFvgOverlay } from './useFvgOverlay';
+import { useSwingsOverlay } from './useSwingsOverlay';
 
 export const CLEAN_TIMEFRAMES: Timeframe[] = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
 
@@ -206,6 +207,8 @@ export function CleanChart({
   const draw = useChartDrawings({ host, chart, series: candles, bars, timeframe, symbol, offset, owner: user?.email ?? user?.username ?? 'member', guides });
   // ICT Fair Value Gap (FVG) zones painted under footprint & drawings.
   const fvg = useFvgOverlay({ host, chart, series: candles, bars, offset, enabled: showFvg });
+  // Automatic structural Swing High / Swing Low labels (HH/HL/LH/LL), always on.
+  const swings = useSwingsOverlay({ host, chart, series: candles, bars, offset });
   // Footprint: buy and sell volume per price row, painted on its own canvas under the drawings.
   const fp = useFootprint({ host, chart, series: candles, bars, timeframe, symbol, offset, provider: data?.provider, enabled: footprint });
   // Numbers only fit beside a wide candle, so turning the footprint on zooms in and turning it off zooms back.
@@ -385,6 +388,7 @@ export function CleanChart({
       <div className={fill ? 'relative min-h-[240px] flex-1' : 'relative'} style={fill ? undefined : { height }}>
         <div ref={host} className="absolute inset-0" />
         <canvas ref={fvg.canvasRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-[3]" />
+        <canvas ref={swings.canvasRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-[3]" />
         <canvas ref={fp.canvasRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 z-[4]" />
         {footprintNote && (
           <p className="pointer-events-none absolute left-3 z-[6] max-w-[80%] truncate rounded-md border border-line bg-panel/90 px-2 py-1 text-[11px] text-mute" style={{ bottom: 'calc(18% + 32px)' }} role="status">{footprintNote}</p>
