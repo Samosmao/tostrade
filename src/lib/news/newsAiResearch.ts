@@ -87,8 +87,9 @@ export function findPreNewsTarget(events: readonly EconEvent[], nowSec = Math.fl
   const bundle = events.filter(
     (e) => e.currency === 'USD' && Math.abs(e.time - primary.time) <= 60 && (e.impact === 'High' || e.impact === 'Medium'),
   );
-  const minutesUntil = Math.round((primary.time - nowSec) / 60);
-  const inTenMinWindow = minutesUntil <= 10 && minutesUntil >= -2;
+  const secondsUntil = primary.time - nowSec;
+  const minutesUntil = Math.round(secondsUntil / 60);
+  const inTenMinWindow = secondsUntil <= 210 && secondsUntil >= -120;
   return { event: primary, bundle, minutesUntil, inTenMinWindow };
 }
 
@@ -205,7 +206,7 @@ export function buildPreNewsBracket(
   };
 }
 
-const SYSTEM_PROMPT = `You are an institutional macro & technical trading analyst preparing a Pre-News Research Brief (10 minutes before a major Forex Factory economic release).
+const SYSTEM_PROMPT = `You are an institutional macro & technical trading analyst preparing a Pre-News Research Brief (3 minutes before a major Forex Factory economic release).
 You are given:
 1. Upcoming Forex Factory USD economic release(s) with Forecast and Previous values.
 2. Latest real market headlines.
@@ -305,7 +306,7 @@ export async function runPreNewsAiResearch(options: {
         event: picked,
         bundle: events.filter((e) => e.currency === picked.currency && Math.abs(e.time - picked.time) <= 60),
         minutesUntil,
-        inTenMinWindow: minutesUntil <= 10 && minutesUntil >= -2,
+        inTenMinWindow: (picked.time - nowSec) <= 210 && (picked.time - nowSec) >= -120,
       };
     }
   }

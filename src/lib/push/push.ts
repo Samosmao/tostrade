@@ -97,7 +97,7 @@ export async function pushPreNewsResearch(r: {
       : ` · ${r.biasLabel}`;
     const result = await pushToAll({
       title: `Pre-News AI ${r.symbol}: ${r.direction} (${r.confidence}%)`,
-      body: `T-10m ${r.eventTitle}${levels}`,
+      body: `T-3m ${r.eventTitle}${levels}`,
       url: '/app',
       tag: `prenews-${r.symbol}-${r.eventId}`,
     });

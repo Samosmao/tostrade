@@ -675,7 +675,7 @@ async function runAutoPreNewsXau(cal: readonly EconEvent[]): Promise<void> {
   notifiedPreNewsEvents.add(target.event.id);
   try {
     const r = await runPreNewsAiResearch({ symbol: DEFAULT_SYMBOL, eventId: target.event.id, force: true });
-    console.info(`[PreNewsAI XAU/USD] AUTO T-10m | ${r.direction} (${r.confidence}%) | ${target.event.title} | ${r.provider}`);
+    console.info(`[PreNewsAI XAU/USD] AUTO T-3m | ${r.direction} (${r.confidence}%) | ${target.event.title} | ${r.provider}`);
     await pushPreNewsResearch({
       eventId: target.event.id,
       eventTitle: target.event.title,

@@ -80,11 +80,11 @@ export function PreNewsAiCard() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-raised/60 px-4 py-3">
         <div className="flex items-center gap-2">
           <BrainCircuit className="h-4 w-4 text-brand" />
-          <h2 className="font-display text-sm font-semibold">AI Pre-News Research &amp; Signal (T-10m)</h2>
+          <h2 className="font-display text-sm font-semibold">AI Pre-News Research &amp; Signal (T-3m)</h2>
           <span className="rounded bg-panel px-1.5 py-0.5 text-[10px] font-medium text-mute border border-line">Forex Factory</span>
           {inTenMin && (
             <span className="inline-flex items-center gap-1 rounded-full border border-down/40 bg-down/15 px-2 py-0.5 text-[10px] font-semibold text-down">
-              <Sparkles className="h-3 w-3" /> T-10m Window Active
+              <Sparkles className="h-3 w-3" /> T-3m Window Active
             </span>
           )}
         </div>
@@ -127,7 +127,7 @@ export function PreNewsAiCard() {
             </div>
             <span className={`font-mono font-semibold ${inTenMin ? 'text-down' : 'text-brand'}`}>
               {target.minutesUntil > 0
-                ? `in ${target.minutesUntil}m Â· Auto AI at T-10m`
+                ? `in ${target.minutesUntil}m Â· Auto AI at T-3m`
                 : target.minutesUntil === 0
                   ? 'Releasing now'
                   : `${Math.abs(target.minutesUntil)}m ago`}
@@ -147,7 +147,7 @@ export function PreNewsAiCard() {
 
         {!research && !runMutation.isPending && (
           <p className="text-xs text-mute">
-            AI will automatically research headlines, forecast vs previous, and {symbol} structure <strong>10 minutes before</strong> the release â€” or click <strong>AI Research Now</strong> to generate it immediately.
+            AI will automatically research headlines, forecast vs previous, and {symbol} structure <strong>3 minutes before</strong> the release â€” or click <strong>AI Research Now</strong> to generate it immediately.
           </p>
         )}
 

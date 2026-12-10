@@ -17,9 +17,9 @@ describe('Pre-News AI Research & Forex Factory Signal Helpers', () => {
     expect(before?.inTenMinWindow).toBe(false);
     expect(before?.bundle.length).toBe(2);
 
-    const inside = findPreNewsTarget(events, release - 8 * 60);
+    const inside = findPreNewsTarget(events, release - 3 * 60);
     expect(inside?.inTenMinWindow).toBe(true);
-    expect(inside?.minutesUntil).toBe(8);
+    expect(inside?.minutesUntil).toBe(3);
   });
 
   it('infers Gold BUY/SELL bias from Forex Factory Forecast vs Previous', () => {
