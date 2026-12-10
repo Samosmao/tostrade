@@ -1,24 +1,35 @@
 // Tos Trade service worker.
-// 1. Opens the app at once: the app page is kept on the phone and refreshed in the background. Script files are
-//    left to the browser's own cache, which already keeps them and is faster than a second copy here. Prices, signals and account data are never cached; they always come from the server.
-// 2. Shows an offline page when a page cannot load.
-// 3. Shows push notifications for new signals and opens the app when one is tapped.
-const CACHE = 'tos-trade-offline-v1';
-const SHELL = 'tos-trade-shell-v2';
+// 1. Network-first for /app (with 4s timeout) so new Next.js deploys never serve stale HTML pointing to removed JS chunks.
+// 2. Falls back to cached shell or offline page when truly offline.
+// 3. Handles Web Push notifications for signals and pre-news AI alerts.
+const CACHE = 'tos-trade-offline-v2';
+const SHELL = 'tos-trade-shell-v3';
 const OFFLINE = '/offline.html';
 const APP = '/app';
 
-// The app page holds no account data (sign-in is checked after it loads), so the saved copy is shown first
-// and replaced by the server's copy for next time.
+async function fetchWithTimeout(request, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(request, { signal: controller.signal, cache: 'no-store' });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function appShell(event) {
   const cache = await caches.open(SHELL);
-  const saved = await cache.match(APP);
-  const fresh = fetch(event.request).then((res) => {
-    if (res.ok && res.type === 'basic') return cache.put(APP, res.clone()).then(() => res);
+  try {
+    const res = await fetchWithTimeout(event.request, 4500);
+    if (res.ok && res.type === 'basic') {
+      event.waitUntil(cache.put(APP, res.clone()).catch(() => undefined));
+    }
     return res;
-  });
-  if (saved) { event.waitUntil(fresh.catch(() => undefined)); return saved; }
-  return fresh.catch(() => caches.match(OFFLINE));
+  } catch {
+    const saved = await cache.match(APP);
+    if (saved) return saved;
+    return caches.match(OFFLINE);
+  }
 }
 
 self.addEventListener('install', (event) => {
@@ -35,7 +46,6 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  // Everything but opening a page goes straight to the network, untouched.
   if (request.mode !== 'navigate' || request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
@@ -47,7 +57,6 @@ self.addEventListener('push', (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { /* not ours */ }
   const title = typeof data.title === 'string' && data.title ? data.title : 'Tos Trade';
-  // Only paths inside this site are opened.
   const url = typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//') ? data.url : '/app';
   event.waitUntil(self.registration.showNotification(title, {
     body: typeof data.body === 'string' ? data.body : '',

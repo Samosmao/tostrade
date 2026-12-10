@@ -73,8 +73,10 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
   const [bootstrapAvailable, setBootstrapAvailable] = useState(false);
 
   const fetchSession = useCallback(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
     try {
-      const r = await fetch('/api/auth/session', { cache: 'no-store' });
+      const r = await fetch('/api/auth/session', { cache: 'no-store', signal: controller.signal });
       const data = (await r.json()) as {
         authenticated?: boolean;
         bootstrapAvailable?: boolean;
@@ -87,6 +89,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
     } catch {
       // Network error on first check: show sign-in; the form reports errors itself.
     } finally {
+      clearTimeout(timer);
       setChecking(false);
     }
   }, []);
