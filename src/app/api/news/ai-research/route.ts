@@ -12,6 +12,7 @@ const RequestSchema = z.object({
   symbol: z.string().optional(),
   eventId: z.string().max(120).optional(),
   force: z.boolean().optional(),
+  phase: z.enum(['PRE_NEWS', 'POST_NEWS']).optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -26,11 +27,12 @@ export async function GET(req: NextRequest) {
   const nowSec = Math.floor(Date.now() / 1000);
   const target = findPreNewsTarget(events, nowSec);
 
-  let research = getCachedPreNewsResearch(symbol, target?.event.id);
-  if (!research && target?.inTenMinWindow) {
+  const desiredPhase = target?.inPostNewsWindow ? 'POST_NEWS' : 'PRE_NEWS';
+  let research = getCachedPreNewsResearch(symbol, target?.event.id, desiredPhase);
+  if (!research && (target?.inTenMinWindow || target?.inPostNewsWindow)) {
     const aiCfg = await prisma.aIConfiguration.findUnique({ where: { id: 'default' } }).catch(() => null);
     if ((!aiCfg || aiCfg.aiEnabled) && actor.user.aiAccessAllowed) {
-      research = await runPreNewsAiResearch({ symbol, eventId: target.event.id });
+      research = await runPreNewsAiResearch({ symbol, eventId: target.event.id, phase: desiredPhase });
     }
   }
 
@@ -74,6 +76,7 @@ export async function POST(req: NextRequest) {
     symbol,
     eventId: parsed.data.eventId,
     force: Boolean(parsed.data.force),
+    phase: parsed.data.phase,
   });
 
   return NextResponse.json({ research }, { headers: { 'Cache-Control': 'no-store' } });

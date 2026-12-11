@@ -670,12 +670,15 @@ async function runIntelligentXauPaperCandidate(frames: Frames, feed: FeedId): Pr
  */
 async function runAutoPreNewsXau(cal: readonly EconEvent[]): Promise<void> {
   const target = findPreNewsTarget(cal);
-  if (!target || !target.inTenMinWindow) return;
-  if (notifiedPreNewsEvents.has(target.event.id)) return;
-  notifiedPreNewsEvents.add(target.event.id);
+  if (!target) return;
+  const phase = target.inPostNewsWindow ? 'POST_NEWS' : target.inTenMinWindow ? 'PRE_NEWS' : null;
+  if (!phase) return;
+  const dedupeKey = `${target.event.id}:${phase}`;
+  if (notifiedPreNewsEvents.has(dedupeKey)) return;
+  notifiedPreNewsEvents.add(dedupeKey);
   try {
-    const r = await runPreNewsAiResearch({ symbol: DEFAULT_SYMBOL, eventId: target.event.id, force: true });
-    console.info(`[PreNewsAI XAU/USD] AUTO T-3m | ${r.direction} (${r.confidence}%) | ${target.event.title} | ${r.provider}`);
+    const r = await runPreNewsAiResearch({ symbol: DEFAULT_SYMBOL, eventId: target.event.id, force: true, phase });
+    console.info(`[NewsAI XAU/USD] AUTO ${phase === 'POST_NEWS' ? 'T+3m' : 'T-3m'} | ${r.direction} (${r.confidence}%) | ${target.event.title} | ${r.provider}`);
     await pushPreNewsResearch({
       eventId: target.event.id,
       eventTitle: target.event.title,
@@ -686,10 +689,11 @@ async function runAutoPreNewsXau(cal: readonly EconEvent[]): Promise<void> {
       entry: r.entry,
       stopLoss: r.stopLoss,
       tp1: r.tp1,
+      phase,
     });
   } catch (err) {
-    notifiedPreNewsEvents.delete(target.event.id);
-    console.warn(`[PreNewsAI XAU/USD] auto trigger failed: ${err instanceof Error ? err.message.slice(0, 140) : 'error'}`);
+    notifiedPreNewsEvents.delete(dedupeKey);
+    console.warn(`[NewsAI XAU/USD] auto ${phase} trigger failed: ${err instanceof Error ? err.message.slice(0, 140) : 'error'}`);
   }
 }
 

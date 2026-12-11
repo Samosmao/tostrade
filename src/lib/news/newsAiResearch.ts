@@ -8,6 +8,18 @@ import { cambodiaTime, getCalendar, getHeadlines, type EconEvent, type Headline 
 import type { OHLCVCandle } from '@/types/market';
 
 export type PreNewsDirection = 'BUY' | 'SELL' | 'WAIT';
+export type NewsAiPhase = 'PRE_NEWS' | 'POST_NEWS';
+
+export interface PostNewsReaction {
+  preNewsPrice: number;
+  spikeHigh: number;
+  spikeLow: number;
+  currentPrice: number;
+  netMove: number;
+  upSpike: number;
+  downSpike: number;
+  verdict: 'STOP_HUNT_UP_THEN_DOWN' | 'STOP_HUNT_DOWN_THEN_UP' | 'CLEAN_UP' | 'CLEAN_DOWN' | 'CHOPPY';
+}
 
 export interface PreNewsTarget {
   event: EconEvent;
@@ -15,6 +27,8 @@ export interface PreNewsTarget {
   bundle: EconEvent[];
   minutesUntil: number;
   inTenMinWindow: boolean;
+  inPostNewsWindow: boolean;
+  phase: 'UPCOMING' | 'PRE_NEWS' | 'POST_NEWS';
 }
 
 export interface PreNewsBracket {
@@ -34,6 +48,8 @@ export interface PreNewsResearchResult {
   bundleTitles: string[];
   minutesUntil: number | null;
   inTenMinWindow: boolean;
+  phase: NewsAiPhase;
+  postNewsReaction: PostNewsReaction | null;
   direction: PreNewsDirection;
   confidence: number;
   biasLabel: string;
@@ -72,13 +88,13 @@ const root = globalThis as typeof globalThis & {
 };
 const researchCache = (root.goldvisionNewsAiCache ??= new Map());
 
-/** Finds the next upcoming High-Impact USD release (or Medium USD fallback) from Forex Factory and checks the T-10m window. */
+/** Finds the next upcoming or just-released High-Impact USD event from Forex Factory for Stage 1 (T-3m) and Stage 2 (T+3m). */
 export function findPreNewsTarget(events: readonly EconEvent[], nowSec = Math.floor(Date.now() / 1000)): PreNewsTarget | null {
   const upcomingHigh = events
-    .filter((e) => e.currency === 'USD' && e.impact === 'High' && e.time >= nowSec - 120)
+    .filter((e) => e.currency === 'USD' && e.impact === 'High' && e.time >= nowSec - 420)
     .sort((a, b) => a.time - b.time);
   const upcomingMed = events
-    .filter((e) => e.currency === 'USD' && e.impact === 'Medium' && e.time >= nowSec - 120)
+    .filter((e) => e.currency === 'USD' && e.impact === 'Medium' && e.time >= nowSec - 420)
     .sort((a, b) => a.time - b.time);
 
   const primary = upcomingHigh[0] ?? upcomingMed[0];
@@ -89,8 +105,58 @@ export function findPreNewsTarget(events: readonly EconEvent[], nowSec = Math.fl
   );
   const secondsUntil = primary.time - nowSec;
   const minutesUntil = Math.round(secondsUntil / 60);
-  const inTenMinWindow = secondsUntil <= 210 && secondsUntil >= -120;
-  return { event: primary, bundle, minutesUntil, inTenMinWindow };
+  const inTenMinWindow = secondsUntil <= 210 && secondsUntil >= 0;
+  const inPostNewsWindow = secondsUntil <= -150 && secondsUntil >= -420;
+  const phase: PreNewsTarget['phase'] = inPostNewsWindow ? 'POST_NEWS' : inTenMinWindow ? 'PRE_NEWS' : 'UPCOMING';
+  return { event: primary, bundle, minutesUntil, inTenMinWindow, inPostNewsWindow, phase };
+}
+
+/** Measures the actual M5 post-news spike/stop-hunt reaction around a news release timestamp. */
+export function analyzePostNewsReaction(
+  symbol: DeskSymbol,
+  m5Candles: readonly OHLCVCandle[],
+  eventTimeSec: number,
+  livePrice: number | null,
+): PostNewsReaction | null {
+  if (!m5Candles.length) return null;
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const before = m5Candles.filter((c) => c.time < eventTimeSec);
+  const during = m5Candles.filter((c) => c.time >= eventTimeSec - 300);
+  if (!during.length) return null;
+
+  const preNewsPrice = before.length ? before.at(-1)!.close : during[0]!.open;
+  const currentPrice = livePrice ?? during.at(-1)!.close;
+  const spikeHigh = Math.max(...during.map((c) => c.high), currentPrice);
+  const spikeLow = Math.min(...during.map((c) => c.low), currentPrice);
+  const upSpike = r2(Math.max(0, spikeHigh - preNewsPrice));
+  const downSpike = r2(Math.max(0, preNewsPrice - spikeLow));
+  const netMove = r2(currentPrice - preNewsPrice);
+
+  const spikeThreshold = symbol === 'BTC/USD' ? preNewsPrice * 0.0025 : 8;
+  const upperRejection = spikeHigh - currentPrice;
+  const lowerRejection = currentPrice - spikeLow;
+
+  let verdict: PostNewsReaction['verdict'] = 'CHOPPY';
+  if (upSpike >= spikeThreshold && upperRejection >= upSpike * 0.55 && netMove <= 0) {
+    verdict = 'STOP_HUNT_UP_THEN_DOWN';
+  } else if (downSpike >= spikeThreshold && lowerRejection >= downSpike * 0.55 && netMove >= 0) {
+    verdict = 'STOP_HUNT_DOWN_THEN_UP';
+  } else if (netMove > 0 && lowerRejection >= upperRejection) {
+    verdict = 'CLEAN_UP';
+  } else if (netMove < 0 && upperRejection >= lowerRejection) {
+    verdict = 'CLEAN_DOWN';
+  }
+
+  return {
+    preNewsPrice: r2(preNewsPrice),
+    spikeHigh: r2(spikeHigh),
+    spikeLow: r2(spikeLow),
+    currentPrice: r2(currentPrice),
+    netMove,
+    upSpike,
+    downSpike,
+    verdict,
+  };
 }
 
 function calcEma(values: readonly number[], period: number): number {
@@ -230,7 +296,33 @@ Rules:
   "riskNote": "1 concise risk warning about news spread/slippage"
 }`;
 
-async function queryAiPanelForNews(payload: unknown): Promise<{ parsed: z.infer<typeof AiResearchSchema>; provider: string; model: string } | null> {
+const POST_NEWS_SYSTEM_PROMPT = `You are an institutional macro & order-flow trading analyst preparing a Stage 2 Post-News Confirmation Brief (3 minutes AFTER a major Forex Factory economic release).
+You are given:
+1. The just-released Forex Factory USD economic event(s).
+2. The ACTUAL Post-News M5 Price Reaction (preNewsPrice, spikeHigh, spikeLow, currentPrice, upSpike, downSpike, netMove, and verdict such as STOP_HUNT_UP_THEN_DOWN or CLEAN_DOWN).
+3. Latest market headlines and live H1/M15 technical snapshot.
+
+Rules:
+- Your primary job is to confirm the REAL post-spike direction AFTER the initial stop-hunt / liquidity sweep has occurred.
+- If verdict is STOP_HUNT_UP_THEN_DOWN (price spiked up to sweep shorts then dumped below preNewsPrice), favor SELL and explain the stop-hunt clearly.
+- If verdict is STOP_HUNT_DOWN_THEN_UP (price spiked down to sweep longs then surged above preNewsPrice), favor BUY and explain the stop-hunt clearly.
+- ALWAYS output a clear directional call: "BUY" or "SELL" (never "WAIT").
+- Adjust "confidence" honestly (65-88 if post-spike candle structure + H1 bias align cleanly, 50-62 if still choppy).
+- Keep summaryKm in natural, clear Khmer (ភាសាខ្មែរ) explicitly explaining what happened during the initial spike and why the confirmed post-spike direction is BUY or SELL.
+- Return ONLY a single valid JSON object matching this exact schema:
+{
+  "direction": "BUY" | "SELL",
+  "confidence": 35-95,
+  "biasLabel": "short 3-8 word post-news confirmation label",
+  "summaryEn": "2-3 concise sentences",
+  "summaryKm": "2-3 concise sentences in Khmer",
+  "bullishScenario": "1 concise sentence",
+  "bearishScenario": "1 concise sentence",
+  "keyDrivers": ["driver 1", "driver 2", "driver 3"],
+  "riskNote": "1 concise risk warning about post-news volatility"
+}`;
+
+async function queryAiPanelForNews(payload: unknown, systemPrompt: string): Promise<{ parsed: z.infer<typeof AiResearchSchema>; provider: string; model: string } | null> {
   const members = await loadPanelMembers();
   for (const member of members) {
     const scope = `panel:${member.slot}`;
@@ -251,7 +343,7 @@ async function queryAiPanelForNews(payload: unknown): Promise<{ parsed: z.infer<
             ...(isOpenAi ? { max_completion_tokens: 1800 } : { temperature: 0.25, max_tokens: isAnthropic ? 1800 : 1200 }),
             ...(isGemini || isOpenAi ? { response_format: { type: 'json_object' } } : {}),
             messages: [
-              { role: 'system', content: SYSTEM_PROMPT },
+              { role: 'system', content: systemPrompt },
               { role: 'user', content: JSON.stringify(payload) },
             ],
           }),
@@ -281,8 +373,8 @@ async function queryAiPanelForNews(payload: unknown): Promise<{ parsed: z.infer<
   return null;
 }
 
-export function getCachedPreNewsResearch(symbol: DeskSymbol, eventId?: string): PreNewsResearchResult | null {
-  const key = `${symbol}:${eventId ?? 'next'}`;
+export function getCachedPreNewsResearch(symbol: DeskSymbol, eventId?: string, phase: NewsAiPhase = 'PRE_NEWS'): PreNewsResearchResult | null {
+  const key = `${symbol}:${eventId ?? 'next'}:${phase}`;
   const hit = researchCache.get(key);
   if (!hit || Date.now() - hit.at > CACHE_TTL_MS) return null;
   return hit.value;
@@ -292,6 +384,7 @@ export async function runPreNewsAiResearch(options: {
   symbol?: DeskSymbol;
   eventId?: string;
   force?: boolean;
+  phase?: NewsAiPhase;
 }): Promise<PreNewsResearchResult> {
   const symbol: DeskSymbol = options.symbol ?? DEFAULT_SYMBOL;
   const nowSec = Math.floor(Date.now() / 1000);
@@ -301,22 +394,30 @@ export async function runPreNewsAiResearch(options: {
   if (options.eventId) {
     const picked = events.find((e) => e.id === options.eventId);
     if (picked) {
-      const minutesUntil = Math.round((picked.time - nowSec) / 60);
+      const secondsUntil = picked.time - nowSec;
+      const minutesUntil = Math.round(secondsUntil / 60);
+      const inTenMinWindow = secondsUntil <= 210 && secondsUntil >= 0;
+      const inPostNewsWindow = secondsUntil <= -150 && secondsUntil >= -420;
+      const tPhase: PreNewsTarget['phase'] = inPostNewsWindow ? 'POST_NEWS' : inTenMinWindow ? 'PRE_NEWS' : 'UPCOMING';
       target = {
         event: picked,
         bundle: events.filter((e) => e.currency === picked.currency && Math.abs(e.time - picked.time) <= 60),
         minutesUntil,
-        inTenMinWindow: (picked.time - nowSec) <= 210 && (picked.time - nowSec) >= -120,
+        inTenMinWindow,
+        inPostNewsWindow,
+        phase: tPhase,
       };
     }
   }
 
-  const cacheKey = `${symbol}:${target?.event.id ?? 'next'}`;
+  const phase: NewsAiPhase = options.phase ?? (target?.inPostNewsWindow ? 'POST_NEWS' : 'PRE_NEWS');
+  const cacheKey = `${symbol}:${target?.event.id ?? 'next'}:${phase}`;
   if (!options.force) {
     const cached = researchCache.get(cacheKey);
     if (cached && Date.now() - cached.at <= CACHE_TTL_MS) {
       return {
         ...cached.value,
+        phase,
         minutesUntil: target ? target.minutesUntil : cached.value.minutesUntil,
         inTenMinWindow: target ? target.inTenMinWindow : false,
       };
@@ -329,9 +430,11 @@ export async function runPreNewsAiResearch(options: {
   let h1Bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = 'NEUTRAL';
   let m15Rsi = 50;
   let m15Atr = 0;
+  let postNewsReaction: PostNewsReaction | null = null;
   try {
     const feed = await activeFeed(symbol);
-    const [m15Ds, h1Ds] = await Promise.all([
+    const [m5Ds, m15Ds, h1Ds] = await Promise.all([
+      phase === 'POST_NEWS' ? getDeskDataset({ symbol, timeframe: 'M5', source: feed, limit: 24 }) : Promise.resolve(null),
       getDeskDataset({ symbol, timeframe: 'M15', source: feed, limit: 80 }),
       getDeskDataset({ symbol, timeframe: 'H1', source: feed, limit: 80 }),
     ]);
@@ -353,6 +456,10 @@ export async function runPreNewsAiResearch(options: {
       if (last > e20 && e20 > e50) h1Bias = 'BULLISH';
       else if (last < e20 && e20 < e50) h1Bias = 'BEARISH';
     }
+    if (phase === 'POST_NEWS' && m5Ds?.candles.length && target) {
+      livePrice = m5Ds.candles.at(-1)!.close;
+      postNewsReaction = analyzePostNewsReaction(symbol, m5Ds.candles, target.event.time, livePrice);
+    }
   } catch {
     // Keep going with macro-only context
   }
@@ -364,6 +471,8 @@ export async function runPreNewsAiResearch(options: {
 
   const aiPayload = {
     symbol,
+    phase,
+    postNewsReaction,
     calendarSource: 'Forex Factory',
     cambodiaNow: cambodiaTime(nowSec),
     targetEvent: target
@@ -399,11 +508,18 @@ export async function runPreNewsAiResearch(options: {
     })),
   };
 
-  const aiReply = await queryAiPanelForNews(aiPayload);
+  const aiReply = await queryAiPanelForNews(aiPayload, phase === 'POST_NEWS' ? POST_NEWS_SYSTEM_PROMPT : SYSTEM_PROMPT);
 
-  let direction: PreNewsDirection = ffBias ?? (h1Bias === 'BEARISH' ? 'SELL' : 'BUY');
+  const postFallbackDir: PreNewsDirection | null = postNewsReaction
+    ? (postNewsReaction.verdict === 'STOP_HUNT_UP_THEN_DOWN' || postNewsReaction.verdict === 'CLEAN_DOWN'
+        ? 'SELL'
+        : postNewsReaction.verdict === 'STOP_HUNT_DOWN_THEN_UP' || postNewsReaction.verdict === 'CLEAN_UP'
+          ? 'BUY'
+          : null)
+    : null;
+  let direction: PreNewsDirection = (phase === 'POST_NEWS' ? postFallbackDir : null) ?? ffBias ?? (h1Bias === 'BEARISH' ? 'SELL' : 'BUY');
   let confidence = 58;
-  let biasLabel = target ? `Forex Factory ${direction} Lean: ${target.event.title}` : `Pre-News ${direction} Lean`;
+  let biasLabel = phase === 'POST_NEWS' && target ? `Post-News T+3m Confirmed ${direction}: ${target.event.title}` : target ? `Forex Factory ${direction} Lean: ${target.event.title}` : `Pre-News ${direction} Lean`;
   let summaryEn = '';
   let summaryKm = '';
   let bullishScenario = 'Weaker-than-forecast USD data typically weakens the dollar and lifts Gold/BTC.';
@@ -443,6 +559,8 @@ export async function runPreNewsAiResearch(options: {
     bundleTitles: target ? target.bundle.map((b) => b.title) : [],
     minutesUntil: target?.minutesUntil ?? null,
     inTenMinWindow: target?.inTenMinWindow ?? false,
+    phase,
+    postNewsReaction,
     direction,
     confidence,
     biasLabel,

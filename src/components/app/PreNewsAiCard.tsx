@@ -62,15 +62,21 @@ export function PreNewsAiCard() {
 
   const targetEventId = data?.target?.event.id ?? null;
   const inTenMin = Boolean(data?.target?.inTenMinWindow);
-  const hasResearchForEvent = Boolean(data?.research && (!targetEventId || data.research.event?.id === targetEventId));
+  const inPostNews = Boolean(data?.target?.inPostNewsWindow);
+  const desiredPhase = inPostNews ? 'POST_NEWS' : 'PRE_NEWS';
+  const hasResearchForEvent = Boolean(
+    data?.research &&
+    (!targetEventId || data.research.event?.id === targetEventId) &&
+    data.research.phase === desiredPhase,
+  );
 
   useEffect(() => {
-    if (!inTenMin || !targetEventId || hasResearchForEvent || runMutation.isPending) return;
-    const key = `${symbol}:${targetEventId}`;
+    if ((!inTenMin && !inPostNews) || !targetEventId || hasResearchForEvent || runMutation.isPending) return;
+    const key = `${symbol}:${targetEventId}:${desiredPhase}`;
     if (autoFiredRef.current === key) return;
     autoFiredRef.current = key;
     runMutation.mutate({ eventId: targetEventId, force: false });
-  }, [inTenMin, targetEventId, hasResearchForEvent, symbol, runMutation]);
+  }, [inTenMin, inPostNews, desiredPhase, targetEventId, hasResearchForEvent, symbol, runMutation]);
 
   const research = data?.research ?? null;
   const target = data?.target ?? null;
@@ -80,11 +86,16 @@ export function PreNewsAiCard() {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-raised/60 px-4 py-3">
         <div className="flex items-center gap-2">
           <BrainCircuit className="h-4 w-4 text-brand" />
-          <h2 className="font-display text-sm font-semibold">AI Pre-News Research &amp; Signal (T-3m)</h2>
+          <h2 className="font-display text-sm font-semibold">AI News Research &amp; Confirmation (T-3m / T+3m)</h2>
           <span className="rounded bg-panel px-1.5 py-0.5 text-[10px] font-medium text-mute border border-line">Forex Factory</span>
           {inTenMin && (
             <span className="inline-flex items-center gap-1 rounded-full border border-down/40 bg-down/15 px-2 py-0.5 text-[10px] font-semibold text-down">
-              <Sparkles className="h-3 w-3" /> T-3m Window Active
+              <Sparkles className="h-3 w-3" /> T-3m Pre-News Active
+            </span>
+          )}
+          {inPostNews && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-up/40 bg-up/15 px-2 py-0.5 text-[10px] font-semibold text-up">
+              <Sparkles className="h-3 w-3" /> T+3m Post-Spike Confirm
             </span>
           )}
         </div>
@@ -167,6 +178,19 @@ export function PreNewsAiCard() {
                 {research.provider} Â· {cambodiaTime(research.generatedAt)}
               </span>
             </div>
+
+            {research.phase === 'POST_NEWS' && research.postNewsReaction && (
+              <div className="rounded-lg border border-brand/35 bg-brand/10 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-brand">
+                    Stage 2 · T+3m Post-News Confirmation ({research.postNewsReaction.verdict.replace(/_/g, ' ')})
+                  </span>
+                  <span className="gv-num font-mono text-[11px] text-ink">
+                    Pre {research.postNewsReaction.preNewsPrice.toFixed(2)} · Spike H {research.postNewsReaction.spikeHigh.toFixed(2)} / L {research.postNewsReaction.spikeLow.toFixed(2)} · Now {research.postNewsReaction.currentPrice.toFixed(2)}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {research.entry != null && research.stopLoss != null && research.tp1 != null && research.tp2 != null && (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
