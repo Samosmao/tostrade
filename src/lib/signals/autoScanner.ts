@@ -17,7 +17,7 @@ import { signalCautions } from '@/lib/signals/cautions';
 import { runIntelligentXauDemoPass } from '@/lib/signals/intelligentDemoRunner';
 import { balancedScalpCooldownBlocks, balancedScalpLevels } from '@/lib/signals/balancedScalpM5';
 import { evaluateXauM15Fvg, INTELLIGENT_XAU, isXauActiveSession, XAU_H1_BREAKOUT, XAU_M15_FVG } from '@/lib/signals/intelligentXauEngine';
-import { evaluateIntelligentBtc, INTELLIGENT_BTC, intelligentBtcLevels } from '@/lib/signals/intelligentBtcEngine';
+import { BTC_H1_FVG, evaluateBtcH1Fvg, evaluateIntelligentBtc, INTELLIGENT_BTC, intelligentBtcLevels } from '@/lib/signals/intelligentBtcEngine';
 import { evaluateTechnicalSignal } from '@/lib/signals/generator';
 import { EXTRA_STRATEGY_IDS, deltaDivergence, fetchGoldFlow, smcPullback, type ExtraSetup } from '@/lib/signals/extra';
 import { MEMORY_MIN, buildLossMemory, memoryCautions, sessionOf } from '@/lib/signals/lossMemory';
@@ -678,7 +678,7 @@ async function runAutoPreNewsXau(cal: readonly EconEvent[]): Promise<void> {
   notifiedPreNewsEvents.add(dedupeKey);
   try {
     const r = await runPreNewsAiResearch({ symbol: DEFAULT_SYMBOL, eventId: target.event.id, force: true, phase });
-    console.info(`[NewsAI XAU/USD] AUTO ${phase === 'POST_NEWS' ? 'T+3m' : 'T-3m'} | ${r.direction} (${r.confidence}%) | ${target.event.title} | ${r.provider}`);
+    console.info(`[NewsAI XAU/USD] AUTO ${phase === 'POST_NEWS' ? 'T+5m' : 'T-3m'} | ${r.direction} (${r.confidence}%) | ${target.event.title} | ${r.provider}`);
     await pushPreNewsResearch({
       eventId: target.event.id,
       eventTitle: target.event.title,
@@ -813,14 +813,18 @@ async function runIntelligentBtcDemo(frames: Frames, feed: FeedId): Promise<void
   if (latestStamp <= lastIntelligentBtcStamp) return;
   lastIntelligentBtcStamp = latestStamp;
 
-  const d = evaluateIntelligentBtc(h1, h4);
+  let d = evaluateIntelligentBtc(h1, h4);
+  if (d.action === 'WAIT') {
+    const fvg = evaluateBtcH1Fvg(h1, h4);
+    if (fvg.action !== 'WAIT') d = fvg;
+  }
   if (d.action === 'WAIT' || d.entry == null || d.risk == null) {
     console.info(`[IntelligentBTC H1] WAIT | ${d.reason}`);
     return;
   }
 
   const running = await prisma.aiSignal.findFirst({
-    where: { symbol: 'BTC/USD', strategyId: INTELLIGENT_BTC.id, closedAt: null },
+    where: { symbol: 'BTC/USD', strategyId: { in: [INTELLIGENT_BTC.id, BTC_H1_FVG.id] }, closedAt: null },
     select: { id: true, direction: true },
   });
   if (running) {
@@ -829,7 +833,7 @@ async function runIntelligentBtcDemo(frames: Frames, feed: FeedId): Promise<void
   }
 
   const dup = await prisma.aiSignal.findFirst({
-    where: { symbol: 'BTC/USD', strategyId: INTELLIGENT_BTC.id, dataTimestamp: d.timestamp },
+    where: { symbol: 'BTC/USD', strategyId: { in: [INTELLIGENT_BTC.id, BTC_H1_FVG.id] }, dataTimestamp: d.timestamp },
     select: { id: true },
   });
   if (dup) return;
@@ -848,8 +852,8 @@ async function runIntelligentBtcDemo(frames: Frames, feed: FeedId): Promise<void
       symbol: 'BTC/USD',
       feed,
       timeframe: 'H1',
-      strategyId: INTELLIGENT_BTC.id,
-      strategyName: INTELLIGENT_BTC.name,
+      strategyId: d.strategyId,
+      strategyName: d.strategyId === BTC_H1_FVG.id ? BTC_H1_FVG.name : INTELLIGENT_BTC.name,
       direction: d.action,
       entry,
       ...levels,
@@ -921,7 +925,7 @@ async function scanSymbol(symbol: DeskSymbol): Promise<void> {
   }
   if (symbol === 'BTC/USD') {
     await runIntelligentBtcDemo(frames, feed).catch((err) => console.warn(`[IntelligentBTC H1] candidate failed: ${err instanceof Error ? err.message.slice(0, 160) : 'error'}`));
-    state.notes.set(symbol, 'H1: Intelligent BTC Donchian 16 active');
+    state.notes.set(symbol, 'Hybrid: BTC H1 Donchian 16 + ICT H1 FVG active');
     return;
   }
   const notes: string[] = [];

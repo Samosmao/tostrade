@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluateIntelligentBtc, INTELLIGENT_BTC, intelligentBtcLevels } from '@/lib/signals/intelligentBtcEngine';
+import { BTC_H1_FVG, evaluateBtcH1Fvg, evaluateIntelligentBtc, INTELLIGENT_BTC, intelligentBtcLevels } from '@/lib/signals/intelligentBtcEngine';
 import type { OHLCVCandle } from '@/types/market';
 
 function makeTrend(seconds: number, dir: 'up' | 'down', count = 80, base = 55000, step = 120): OHLCVCandle[] {
@@ -60,5 +60,26 @@ describe('Intelligent BTC H1 Donchian 16 (H4 Confirmed)', () => {
     const h4Up = makeTrend(14400, 'up', 70, 50000, 150);
     const unconfirmed = [...h1Up.slice(0, -1), { ...h1Up.at(-1)!, isConfirmed: false }];
     expect(evaluateIntelligentBtc(unconfirmed, h4Up).action).toBe('WAIT');
+  });
+
+  it('fires BUY on H1 ICT FVG+ retest when H4 is bullish', () => {
+    const h4 = makeTrend(14400, 'up', 70, 50000, 150);
+    const endTime = h4.at(-1)!.time + 14400;
+    const h1 = makeTrend(3600, 'up', 80, 56000, 20).map((c, i, a) => ({ ...c, time: endTime - (a.length - i) * 3600 }));
+    // Create a clean bullish FVG at index 75 (c0=73, c1=74, c2=75)
+    h1[73] = { ...h1[73]!, high: 57500, low: 57300, open: 57350, close: 57450 };
+    h1[74] = { ...h1[74]!, open: 57450, high: 58300, low: 57440, close: 58200 };
+    h1[75] = { ...h1[75]!, open: 58200, high: 58400, low: 57900, close: 58300 }; // gap: 57500..57900
+    h1[76] = { ...h1[76]!, open: 58300, high: 58350, low: 58050, close: 58150 };
+    h1[77] = { ...h1[77]!, open: 58150, high: 58250, low: 58000, close: 58100 };
+    h1[78] = { ...h1[78]!, open: 58100, high: 58150, low: 57950, close: 58000 };
+    // Latest closed H1 bar (index 79) dips into 57500..57900 and closes bullish above 57500
+    h1[79] = { ...h1[79]!, open: 57850, high: 58200, low: 57650, close: 58100 };
+
+    const dec = evaluateBtcH1Fvg(h1, h4);
+    expect(dec.action).toBe('BUY');
+    expect(dec.strategyId).toBe(BTC_H1_FVG.id);
+    expect(dec.stopLoss!).toBeLessThan(dec.entry!);
+    expect(dec.tp2!).toBeGreaterThan(dec.tp1!);
   });
 });

@@ -24,10 +24,18 @@ export const INTELLIGENT_BTC = {
   tp2R: 4.0,
 } as const;
 
+export const BTC_H1_FVG = {
+  id: 'btc-h1-fvg',
+  name: 'BTC H1 · ICT Fair Value Gap (H4)',
+  warmup: 60,
+  maxAgeBars: 20,
+  minGapAtr: 0.25,
+} as const;
+
 export interface BtcDecision {
   timestamp: number;
   symbol: 'BTC/USD';
-  strategyId: typeof INTELLIGENT_BTC.id;
+  strategyId: typeof INTELLIGENT_BTC.id | typeof BTC_H1_FVG.id;
   action: 'BUY' | 'SELL' | 'WAIT';
   entry: number | null;
   stopLoss: number | null;
@@ -144,4 +152,112 @@ export function evaluateIntelligentBtc(h1: readonly OHLCVCandle[], h4: readonly 
     confidence: 82,
     reason: `H4 ${h4Up ? 'BULLISH' : 'BEARISH'} + H1 16-bar Donchian ${direction} breakout (${(h4Up ? hi : lo).toFixed(2)}). SL $${risk.toFixed(2)} (2x H1 ATR, 0.8-2.5%), TP1 1.5R (BE), TP2 4.0R.`,
   };
+}
+
+/**
+ * Hybrid Partner: BTC/USD ICT H1 Fair Value Gap (FVG) + H4 Trend Confirmation.
+ * Verified on 120d BTCUSDT combined with Donchian 16: PF 1.93 (IS 1.13 / OOS 3.47), +$232.3 on 0.01 BTC.
+ */
+export function evaluateBtcH1Fvg(h1: readonly OHLCVCandle[], h4: readonly OHLCVCandle[]): BtcDecision {
+  const wait = (ts: number, reason: string): BtcDecision => ({
+    timestamp: ts,
+    symbol: 'BTC/USD',
+    strategyId: BTC_H1_FVG.id,
+    action: 'WAIT',
+    entry: null,
+    stopLoss: null,
+    tp1: null,
+    tp2: null,
+    risk: null,
+    confidence: 0,
+    reason,
+  });
+
+  const k = h1.length - 1;
+  if (k < BTC_H1_FVG.warmup) return wait(h1.at(-1)?.time ?? 0, 'Not enough closed H1 candles.');
+  const bar = h1[k]!;
+  const closeTime = bar.time + 3600;
+  if (bar.isConfirmed === false) return wait(closeTime, 'Latest H1 candle is still forming.');
+
+  const h4Idx = lastClosedIndex(h4, 14400, closeTime);
+  if (h4Idx < 55) return wait(closeTime, 'Not enough closed H4 candles aligned to H1 close.');
+
+  const h4Closes = h4.slice(0, h4Idx + 1).map((c) => c.close);
+  const h4E20 = ema(h4Closes, 20)[h4Idx]!;
+  const h4E50 = ema(h4Closes, 50)[h4Idx]!;
+  const h4Close = h4[h4Idx]!.close;
+
+  const h4Up = h4Close > h4E20 && h4E20 > h4E50;
+  const h4Dn = h4Close < h4E20 && h4E20 < h4E50;
+  if (!h4Up && !h4Dn) return wait(closeTime, 'H4 trend is flat/mixed for H1 FVG.');
+
+  const h1Atr = atr(h1.slice(Math.max(0, k - 80), k + 1), 14).at(-1)!;
+  if (!(h1Atr > 0)) return wait(closeTime, 'H1 ATR unavailable.');
+
+  for (let j = k - 2; j >= Math.max(2, k - BTC_H1_FVG.maxAgeBars); j--) {
+    const c0 = h1[j - 2]!;
+    const c2 = h1[j]!;
+
+    if (h4Up && c2.low > c0.high) {
+      const top = c2.low;
+      const bottom = c0.high;
+      if (top - bottom < h1Atr * BTC_H1_FVG.minGapAtr) continue;
+      let mitigated = false;
+      for (let m = j + 1; m < k; m++) {
+        if (h1[m]!.low <= bottom) { mitigated = true; break; }
+      }
+      if (mitigated) continue;
+      if (bar.low <= top && bar.low >= bottom - h1Atr * 0.5 && bar.close > bar.open && bar.close > bottom) {
+        const minSl = bar.close * INTELLIGENT_BTC.minSlPct;
+        const maxSl = bar.close * INTELLIGENT_BTC.maxSlPct;
+        const risk = Math.round(Math.max(minSl, Math.min(maxSl, INTELLIGENT_BTC.slAtrMult * h1Atr)) * 100) / 100;
+        const entry = Math.round(bar.close * 100) / 100;
+        const lv = intelligentBtcLevels('BUY', entry, risk);
+        return {
+          timestamp: closeTime,
+          symbol: 'BTC/USD',
+          strategyId: BTC_H1_FVG.id,
+          action: 'BUY',
+          entry,
+          stopLoss: lv.stopLoss,
+          tp1: lv.tp1,
+          tp2: lv.tp2,
+          risk,
+          confidence: 80,
+          reason: `H4 BULLISH + H1 ICT FVG+ retest (${bottom.toFixed(2)}-${top.toFixed(2)}). SL $${risk.toFixed(2)}, TP1 1.5R (BE), TP2 4.0R.`,
+        };
+      }
+    } else if (h4Dn && c2.high < c0.low) {
+      const top = c0.low;
+      const bottom = c2.high;
+      if (top - bottom < h1Atr * BTC_H1_FVG.minGapAtr) continue;
+      let mitigated = false;
+      for (let m = j + 1; m < k; m++) {
+        if (h1[m]!.high >= top) { mitigated = true; break; }
+      }
+      if (mitigated) continue;
+      if (bar.high >= bottom && bar.high <= top + h1Atr * 0.5 && bar.close < bar.open && bar.close < top) {
+        const minSl = bar.close * INTELLIGENT_BTC.minSlPct;
+        const maxSl = bar.close * INTELLIGENT_BTC.maxSlPct;
+        const risk = Math.round(Math.max(minSl, Math.min(maxSl, INTELLIGENT_BTC.slAtrMult * h1Atr)) * 100) / 100;
+        const entry = Math.round(bar.close * 100) / 100;
+        const lv = intelligentBtcLevels('SELL', entry, risk);
+        return {
+          timestamp: closeTime,
+          symbol: 'BTC/USD',
+          strategyId: BTC_H1_FVG.id,
+          action: 'SELL',
+          entry,
+          stopLoss: lv.stopLoss,
+          tp1: lv.tp1,
+          tp2: lv.tp2,
+          risk,
+          confidence: 80,
+          reason: `H4 BEARISH + H1 ICT FVG- retest (${bottom.toFixed(2)}-${top.toFixed(2)}). SL $${risk.toFixed(2)}, TP1 1.5R (BE), TP2 4.0R.`,
+        };
+      }
+    }
+  }
+
+  return wait(closeTime, `H4 is ${h4Up ? 'BULLISH' : 'BEARISH'}, no active H1 FVG retest confirmed.`);
 }

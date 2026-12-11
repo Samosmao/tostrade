@@ -14,7 +14,7 @@ describe('Pre-News & Post-News AI Research Helpers', () => {
     id, title, currency, impact, time, forecast, previous,
   });
 
-  it('detects Stage 1 (T-3m) and Stage 2 (T+3m) windows accurately for High-Impact USD news', () => {
+  it('detects Stage 1 (T-3m) and Stage 2 (T+5m) windows accurately for High-Impact USD news', () => {
     const release = 1_800_000_000;
     const events = [
       mkEvent('e1', 'Non-Farm Employment Change', release),
@@ -32,14 +32,14 @@ describe('Pre-News & Post-News AI Research Helpers', () => {
     expect(pre?.phase).toBe('PRE_NEWS');
     expect(pre?.minutesUntil).toBe(3);
 
-    const post = findPreNewsTarget(events, release + 3 * 60);
+    const post = findPreNewsTarget(events, release + 5 * 60);
     expect(post?.inTenMinWindow).toBe(false);
     expect(post?.inPostNewsWindow).toBe(true);
     expect(post?.phase).toBe('POST_NEWS');
-    expect(post?.minutesUntil).toBe(-3);
+    expect(post?.minutesUntil).toBe(-5);
   });
 
-  it('detects stop-hunt spike-up-then-dump and spike-down-then-rally reactions at T+3m', () => {
+  it('detects stop-hunt spike-up-then-dump and spike-down-then-rally reactions at T+5m', () => {
     const release = 1_800_000_000;
     const mkCandle = (time: number, open: number, high: number, low: number, close: number): OHLCVCandle => ({
       time, open, high, low, close, volume: 100, isConfirmed: true,

@@ -88,13 +88,13 @@ const root = globalThis as typeof globalThis & {
 };
 const researchCache = (root.goldvisionNewsAiCache ??= new Map());
 
-/** Finds the next upcoming or just-released High-Impact USD event from Forex Factory for Stage 1 (T-3m) and Stage 2 (T+3m). */
+/** Finds the next upcoming or just-released High-Impact USD event from Forex Factory for Stage 1 (T-3m) and Stage 2 (T+5m). */
 export function findPreNewsTarget(events: readonly EconEvent[], nowSec = Math.floor(Date.now() / 1000)): PreNewsTarget | null {
   const upcomingHigh = events
-    .filter((e) => e.currency === 'USD' && e.impact === 'High' && e.time >= nowSec - 420)
+    .filter((e) => e.currency === 'USD' && e.impact === 'High' && e.time >= nowSec - 540)
     .sort((a, b) => a.time - b.time);
   const upcomingMed = events
-    .filter((e) => e.currency === 'USD' && e.impact === 'Medium' && e.time >= nowSec - 420)
+    .filter((e) => e.currency === 'USD' && e.impact === 'Medium' && e.time >= nowSec - 540)
     .sort((a, b) => a.time - b.time);
 
   const primary = upcomingHigh[0] ?? upcomingMed[0];
@@ -106,7 +106,7 @@ export function findPreNewsTarget(events: readonly EconEvent[], nowSec = Math.fl
   const secondsUntil = primary.time - nowSec;
   const minutesUntil = Math.round(secondsUntil / 60);
   const inTenMinWindow = secondsUntil <= 210 && secondsUntil >= 0;
-  const inPostNewsWindow = secondsUntil <= -150 && secondsUntil >= -420;
+  const inPostNewsWindow = secondsUntil <= -285 && secondsUntil >= -540;
   const phase: PreNewsTarget['phase'] = inPostNewsWindow ? 'POST_NEWS' : inTenMinWindow ? 'PRE_NEWS' : 'UPCOMING';
   return { event: primary, bundle, minutesUntil, inTenMinWindow, inPostNewsWindow, phase };
 }
@@ -296,7 +296,7 @@ Rules:
   "riskNote": "1 concise risk warning about news spread/slippage"
 }`;
 
-const POST_NEWS_SYSTEM_PROMPT = `You are an institutional macro & order-flow trading analyst preparing a Stage 2 Post-News Confirmation Brief (3 minutes AFTER a major Forex Factory economic release).
+const POST_NEWS_SYSTEM_PROMPT = `You are an institutional macro & order-flow trading analyst preparing a Stage 2 Post-News Confirmation Brief (5 minutes AFTER (first M5 news candle closed) a major Forex Factory economic release).
 You are given:
 1. The just-released Forex Factory USD economic event(s).
 2. The ACTUAL Post-News M5 Price Reaction (preNewsPrice, spikeHigh, spikeLow, currentPrice, upSpike, downSpike, netMove, and verdict such as STOP_HUNT_UP_THEN_DOWN or CLEAN_DOWN).
@@ -397,7 +397,7 @@ export async function runPreNewsAiResearch(options: {
       const secondsUntil = picked.time - nowSec;
       const minutesUntil = Math.round(secondsUntil / 60);
       const inTenMinWindow = secondsUntil <= 210 && secondsUntil >= 0;
-      const inPostNewsWindow = secondsUntil <= -150 && secondsUntil >= -420;
+      const inPostNewsWindow = secondsUntil <= -285 && secondsUntil >= -540;
       const tPhase: PreNewsTarget['phase'] = inPostNewsWindow ? 'POST_NEWS' : inTenMinWindow ? 'PRE_NEWS' : 'UPCOMING';
       target = {
         event: picked,
@@ -519,7 +519,7 @@ export async function runPreNewsAiResearch(options: {
     : null;
   let direction: PreNewsDirection = (phase === 'POST_NEWS' ? postFallbackDir : null) ?? ffBias ?? (h1Bias === 'BEARISH' ? 'SELL' : 'BUY');
   let confidence = 58;
-  let biasLabel = phase === 'POST_NEWS' && target ? `Post-News T+3m Confirmed ${direction}: ${target.event.title}` : target ? `Forex Factory ${direction} Lean: ${target.event.title}` : `Pre-News ${direction} Lean`;
+  let biasLabel = phase === 'POST_NEWS' && target ? `Post-News T+5m Confirmed ${direction}: ${target.event.title}` : target ? `Forex Factory ${direction} Lean: ${target.event.title}` : `Pre-News ${direction} Lean`;
   let summaryEn = '';
   let summaryKm = '';
   let bullishScenario = 'Weaker-than-forecast USD data typically weakens the dollar and lifts Gold/BTC.';

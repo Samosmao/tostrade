@@ -79,7 +79,7 @@ export async function pushSignal(signal: Parameters<typeof signalMessage>[0]): P
   }
 }
 
-/** Called automatically at T-3m (Pre-News) and T+3m (Post-News Confirmation) for High-Impact USD news. */
+/** Called automatically at T-3m (Pre-News) and T+5m (Post-News Confirmation) for High-Impact USD news. */
 export async function pushPreNewsResearch(r: {
   eventId: string;
   eventTitle: string;
@@ -99,13 +99,13 @@ export async function pushPreNewsResearch(r: {
       : ` · ${r.biasLabel}`;
     const result = await pushToAll({
       title: isPost
-        ? `Post-News Confirm ${r.symbol} (T+3m): ${r.direction} (${r.confidence}%)`
+        ? `Post-News Confirm ${r.symbol} (T+5m): ${r.direction} (${r.confidence}%)`
         : `Pre-News AI ${r.symbol} (T-3m): ${r.direction} (${r.confidence}%)`,
-      body: `${isPost ? 'T+3m' : 'T-3m'} ${r.eventTitle}${levels}`,
+      body: `${isPost ? 'T+5m' : 'T-3m'} ${r.eventTitle}${levels}`,
       url: '/app',
       tag: `${isPost ? 'postnews' : 'prenews'}-${r.symbol}-${r.eventId}`,
     });
-    console.log(`[Push] ${isPost ? 'post-news T+3m' : 'pre-news T-3m'} ${r.direction} ${r.symbol} (${r.eventTitle}): sent to ${result.sent} device(s)`);
+    console.log(`[Push] ${isPost ? 'post-news T+5m' : 'pre-news T-3m'} ${r.direction} ${r.symbol} (${r.eventTitle}): sent to ${result.sent} device(s)`);
   } catch (err) {
     console.warn(`[Push] news-ai not sent: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`);
   }
