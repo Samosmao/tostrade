@@ -39,3 +39,20 @@ export const dailyLossReached = (dayStartEquity: number | null | undefined, equi
 
 /** The lot a member typed, held to the admin's cap. */
 export const capLot = (lot: number, maxLot: number) => Math.round(Math.min(lot, Math.max(0, maxLot)) * 100) / 100;
+
+const CENT_CURRENCIES = new Set(['USC', 'EUC', 'GBC', 'AUC', 'CAC', 'CHC', 'JPC', 'CENT']);
+
+/** Detects Exness Standard Cent accounts (currency like USC or instrument suffix like XAUUSDc). */
+export function isCentAccount(currency?: string | null, instrument?: string | null): boolean {
+  const cur = (currency ?? '').trim().toUpperCase();
+  if (CENT_CURRENCIES.has(cur) || cur.endsWith('CENT')) return true;
+  const sym = (instrument ?? '').trim();
+  return sym.length > 6 && sym.endsWith('c');
+}
+
+/** Scales the admin's Standard-lot cap by 100x on Cent accounts (1.00 Cent lot = 0.01 Standard lot = same real risk). */
+export function effectiveMaxLot(baseMaxLot: number, isCent: boolean): number {
+  const clean = Math.max(0, baseMaxLot);
+  if (!isCent) return clean;
+  return Math.min(100, Math.round(clean * 100 * 100) / 100);
+}

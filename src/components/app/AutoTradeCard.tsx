@@ -17,7 +17,7 @@ interface View {
   blocked?: string | null;
   haltedToday?: boolean;
   dayLossPct?: number | null;
-  account?: { accountNumber: string; serverName: string };
+  account?: { accountNumber: string; serverName: string; currency?: string; isCent?: boolean };
   status?: { balance?: number; equity?: number; positions?: number; profit?: number };
   markets?: Array<{ symbol: string; code: string }>;
   setting?: { mode: 'OFF' | 'AUTO'; symbols: string[]; timeframes: string[]; sizingMode: 'FIXED' | 'RISK'; fixedLot: number; btcFixedLot: number; riskPct: number; maxSpread: number; btcMaxSpread: number; targetMode: 'SIGNAL' | 'FIXED'; fixedTp: number; fixedSl: number; closing: boolean };
@@ -133,6 +133,9 @@ export function AutoTradeCard() {
         <h2 className="flex items-center gap-2 font-display text-sm font-semibold">
           <PlugZap className="h-4 w-4 text-brand" /> Auto trade · Exness
           <span className={`gv-chip ${on ? 'gv-chip-up' : 'gv-chip-mute'}`}>{on ? 'On' : 'Off'}</span>
+          {view.account?.isCent && (
+            <span className="rounded-full border border-brand/40 bg-brand/15 px-2 py-0.5 text-[10px] font-semibold text-brand">CENT ({view.account.currency || 'USC'})</span>
+          )}
         </h2>
         <button type="button" onClick={openJournal} className="inline-flex items-center gap-1 text-xs text-brand hover:underline"><BookOpen className="h-3.5 w-3.5" /> Trade history</button>
       </div>
@@ -140,7 +143,7 @@ export function AutoTradeCard() {
       {error && <p role="alert" className="text-xs text-down">{error}</p>}
 
       <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-        {[['Account', view.account?.accountNumber ?? ''], ['Balance', st.balance != null ? st.balance.toFixed(2) : '—'], ['Open trades', String(st.positions ?? 0)], ['Floating P/L', st.profit != null ? st.profit.toFixed(2) : '—']].map(([k, v]) => (
+        {[['Account', view.account?.accountNumber ?? ''], ['Balance', st.balance != null ? (view.account?.isCent ? `${st.balance.toFixed(0)} USC (${(st.balance / 100).toFixed(2)})` : st.balance.toFixed(2)) : '—'], ['Open trades', String(st.positions ?? 0)], ['Floating P/L', st.profit != null ? (view.account?.isCent ? `${st.profit.toFixed(0)} USC` : st.profit.toFixed(2)) : '—']].map(([k, v]) => (
           <div key={k} className="rounded-lg bg-raised px-3 py-2"><p className="text-mute">{k}</p><p className="gv-num mt-0.5 truncate font-mono text-sm text-ink">{v}</p></div>
         ))}
       </div>

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { capLot, mayTrade, toAccess, type AutoTradeAccess } from '@/lib/autotradeAccess';
+import { capLot, effectiveMaxLot, isCentAccount, mayTrade, toAccess, type AutoTradeAccess } from '@/lib/autotradeAccess';
 import { TEST_SIGNAL_PREFIX } from '@/lib/exness/executor';
 import { EXNESS_API_BROKER, activeTradingAccount } from '@/lib/exness/linkAccount';
 import { getDeskDataset } from '@/lib/market/deskFeed';
@@ -39,10 +39,13 @@ async function view(m: Member) {
   if (m.access === 'NONE') return { ...base, connected: false as const };
   const account = await latestAccount(m.id);
   if (!account) return { ...base, connected: false as const };
-  const [setting, orders] = await Promise.all([
+  const [setting, orders, exnessLink] = await Promise.all([
     prisma.autoTradeSetting.upsert({ where: { accountId: account.id }, update: {}, create: { accountId: account.id } }),
     prisma.autoTradeOrder.findMany({ where: { accountId: account.id }, orderBy: { createdAt: 'desc' }, take: 15 }),
+    prisma.exnessTradeLink.findUnique({ where: { userId: m.id }, select: { currency: true, goldInstrument: true } }),
   ]);
+  const isCent = isCentAccount(exnessLink?.currency, exnessLink?.goldInstrument);
+  const maxLot = effectiveMaxLot(m.maxLot, isCent);
   let status: { balance?: number; equity?: number; positions?: number; profit?: number; haltedToday?: boolean; dayLossPct?: number; waiting?: string; live?: unknown[]; charts?: Record<string, ChartStatus> } = {};
   try { status = JSON.parse(setting.lastStatusJson) as typeof status; } catch { /* empty */ }
   const now = Date.now();
@@ -56,8 +59,9 @@ async function view(m: Member) {
   const gate = mayTrade(m.access, account.accountMode, riskAccepted);
   return {
     ...base,
+    limits: { maxLot, dailyLossPct: m.dailyLossPct },
     connected: true as const,
-    account: { accountNumber: account.accountNumber, serverName: account.serverName },
+    account: { accountNumber: account.accountNumber, serverName: account.serverName, currency: exnessLink?.currency || 'USD', isCent },
     /** EA: MT5 with the GoldVision EA. EXNESS_API: the account linked by key, traded by the server. */
     via: account.broker === EXNESS_API_BROKER ? ('EXNESS_API' as const) : ('EA' as const),
     // The member's own account and their own click: allowed once the admin has cleared them for real accounts.
@@ -100,8 +104,8 @@ const Action = z.discriminatedUnion('action', [
     symbols: z.array(z.enum(['XAU/USD', 'BTC/USD'])).min(1, 'Pick at least one market.').max(2).default(['XAU/USD']),
     timeframes: z.array(z.enum(['M1', 'M5', 'M15', 'M30', 'H1', 'H4'])).min(1, 'Pick at least one timeframe.').max(6),
     sizingMode: z.enum(['FIXED', 'RISK']),
-    fixedLot: z.number().min(0.01).max(5),
-    btcFixedLot: z.number().min(0.01).max(5).default(0.01),
+    fixedLot: z.number().min(0.01).max(100),
+    btcFixedLot: z.number().min(0.01).max(100).default(0.01),
     riskPct: z.number().min(0.1).max(3),
     maxSpread: z.number().min(0.05).max(5),
     btcMaxSpread: z.number().min(1).max(500).default(40),
@@ -138,8 +142,10 @@ export async function POST(req: NextRequest) {
     if (input.action === 'save') {
       const timeframe = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4'].filter((tf) => (input.timeframes as string[]).includes(tf)).join(',');
       const symbols = DESK_SYMBOL_IDS.filter((id) => (input.symbols as string[]).includes(id)).join(',');
-      // The admin's cap is applied here and again when the order is sized, so a stale form cannot exceed it.
-      const data = { mode: input.mode, symbols, timeframe, sizingMode: input.sizingMode, fixedLot: capLot(input.fixedLot, m.maxLot), btcFixedLot: capLot(input.btcFixedLot, m.maxLot), riskPct: input.riskPct, maxSpread: input.maxSpread, btcMaxSpread: input.btcMaxSpread, targetMode: input.targetMode, fixedTp: input.fixedTp, fixedSl: input.fixedSl };
+      // The admin's cap is applied here and again when the order is sized (scaled 100x on Cent accounts for equal real-money risk).
+      const linkMeta = await prisma.exnessTradeLink.findUnique({ where: { userId }, select: { currency: true, goldInstrument: true } });
+      const effMax = effectiveMaxLot(m.maxLot, isCentAccount(linkMeta?.currency, linkMeta?.goldInstrument));
+      const data = { mode: input.mode, symbols, timeframe, sizingMode: input.sizingMode, fixedLot: capLot(input.fixedLot, effMax), btcFixedLot: capLot(input.btcFixedLot, effMax), riskPct: input.riskPct, maxSpread: input.maxSpread, btcMaxSpread: input.btcMaxSpread, targetMode: input.targetMode, fixedTp: input.fixedTp, fixedSl: input.fixedSl };
       await prisma.autoTradeSetting.upsert({ where: { accountId: account.id }, update: data, create: { accountId: account.id, ...data } });
     } else if (input.action === 'testTrade') {
       if (account.broker !== EXNESS_API_BROKER) return NextResponse.json({ error: 'The test trade works on an Exness account linked by key.' }, { status: 403 });

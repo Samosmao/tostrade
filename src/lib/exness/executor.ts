@@ -13,7 +13,7 @@
  *    lot cap); following and closing what is already open never needs them
  */
 import { sizeOrder } from '@/lib/autotrade';
-import { DEFAULT_DAILY_LOSS_PCT, DEFAULT_MAX_LOT, cambodiaDayKey, dailyLossPct, dailyLossReached } from '@/lib/autotradeAccess';
+import { DEFAULT_DAILY_LOSS_PCT, DEFAULT_MAX_LOT, cambodiaDayKey, dailyLossPct, dailyLossReached, effectiveMaxLot, isCentAccount } from '@/lib/autotradeAccess';
 import { prisma } from '@/lib/db/prisma';
 import { getDeskDataset } from '@/lib/market/deskFeed';
 import { DEFAULT_SYMBOL, DESK_SYMBOLS, DESK_SYMBOL_IDS, toDeskSymbol, type DeskSymbol } from '@/lib/market/symbols';
@@ -110,7 +110,8 @@ async function manage(link: Link): Promise<void> {
         ? { ok: true as const, reason: '' }
         : { ok: false as const, reason: 'Admin enabled DEMO access only. Connect a Demo account or ask the admin for LIVE access.' })
       : { ok: false as const, reason: 'Auto trade is not enabled for your account yet. Ask the admin to enable it.' };
-  const maxLot = link.user.autoTradeMaxLot ?? DEFAULT_MAX_LOT;
+  const isCent = isCentAccount(link.currency, link.goldInstrument);
+  const maxLot = effectiveMaxLot(link.user.autoTradeMaxLot ?? DEFAULT_MAX_LOT, isCent);
   const lossLimit = link.user.autoTradeDailyLossPct ?? DEFAULT_DAILY_LOSS_PCT;
   const dayKey = cambodiaDayKey(now);
   const dayStartEquity = setting.dayKey === dayKey && setting.dayStartEquity ? setting.dayStartEquity : snap.equity;
