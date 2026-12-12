@@ -1,4 +1,5 @@
 'use client';
+import { NumericInput } from '@/components/ui/NumericInput';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, PlugZap } from 'lucide-react';
@@ -88,9 +89,9 @@ export function AutoTradeAccessCard() {
                     {(['NONE', 'DEMO', 'LIVE'] as Access[]).map((a) => <option key={a} value={a}>{LABEL[a]}</option>)}
                   </select></label>
                 <label className="block text-[11px] text-mute">Max lot
-                  <input className="gv-input mt-1" type="number" step="0.01" min="0.01" max={view?.limits.maxLotCeiling ?? 5} value={cur.maxLot} onChange={(e) => set({ maxLot: Number(e.target.value) })} /></label>
+                  <NumericInput className="gv-input mt-1" step="0.01" min={0.01} max={view?.limits.maxLotCeiling ?? 5} value={cur.maxLot} onValueChange={(v) => set({ maxLot: v })} /></label>
                 <label className="block text-[11px] text-mute">Daily loss limit %
-                  <input className="gv-input mt-1" type="number" step="0.5" min="0.5" max="50" value={cur.dailyLossPct} onChange={(e) => set({ dailyLossPct: Number(e.target.value) })} /></label>
+                  <NumericInput className="gv-input mt-1" step="0.5" min={0.5} max={50} value={cur.dailyLossPct} onValueChange={(v) => set({ dailyLossPct: v })} /></label>
                 <button type="button" disabled={busy !== null || !changed} onClick={() => void save(u)}
                   className={`gv-btn col-span-2 h-10 px-4 text-[13px] sm:col-span-1 ${confirmReal === u.id ? 'gv-btn-danger' : 'gv-btn-primary'}`}>
                   {busy === u.id ? <Loader2 className="h-4 w-4 animate-spin" /> : null} {confirmReal === u.id ? 'Confirm real money' : 'Save'}

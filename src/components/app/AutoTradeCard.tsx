@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen, Loader2, OctagonX, PlugZap } from 'lucide-react';
 import { useAppStore } from '@/lib/store/useAppStore';
+import { NumericInput } from '@/components/ui/NumericInput';
 
 interface View {
   connected: boolean;
@@ -202,16 +203,16 @@ export function AutoTradeCard() {
           <>
             {tradesGold && (
               <label className="block"><span className="gv-label">Gold lot per trade</span>
-                <input className="gv-input mt-1" type="number" step="0.01" min="0.01" max={maxLot} value={draft.fixedLot} onChange={(e) => setDraft({ ...draft, fixedLot: Number(e.target.value) })} /></label>
+                <NumericInput className="gv-input mt-1" step="0.01" min={0.01} max={maxLot} value={draft.fixedLot} onValueChange={(v) => setDraft({ ...draft, fixedLot: v })} /></label>
             )}
             {tradesBtc && (
               <label className="block"><span className="gv-label">Bitcoin lot per trade (1 lot = 1 BTC)</span>
-                <input className="gv-input mt-1" type="number" step="0.01" min="0.01" max={maxLot} value={draft.btcFixedLot} onChange={(e) => setDraft({ ...draft, btcFixedLot: Number(e.target.value) })} /></label>
+                <NumericInput className="gv-input mt-1" step="0.01" min={0.01} max={maxLot} value={draft.btcFixedLot} onValueChange={(v) => setDraft({ ...draft, btcFixedLot: v })} /></label>
             )}
           </>
         ) : (
           <label className="block"><span className="gv-label">Risk per trade (%)</span>
-            <input className="gv-input mt-1" type="number" step="0.1" min="0.1" max="3" value={draft.riskPct} onChange={(e) => setDraft({ ...draft, riskPct: Number(e.target.value) })} /></label>
+            <NumericInput className="gv-input mt-1" step="0.1" min={0.1} max={3} value={draft.riskPct} onValueChange={(v) => setDraft({ ...draft, riskPct: v })} /></label>
         )}
         <label className="block sm:col-span-2"><span className="gv-label">Target and stop</span>
           <select className="gv-input mt-1" value={draft.targetMode} onChange={(e) => setDraft({ ...draft, targetMode: e.target.value as 'SIGNAL' | 'FIXED' })}>
@@ -220,19 +221,19 @@ export function AutoTradeCard() {
         {draft.targetMode === 'FIXED' && (
           <>
             <label className="block"><span className="gv-label">Target (price move, e.g. 7 = 3550 to 3557)</span>
-              <input className="gv-input mt-1" type="number" step="0.5" min="1" max="100" value={draft.fixedTp} onChange={(e) => setDraft({ ...draft, fixedTp: Number(e.target.value) })} /></label>
+              <NumericInput className="gv-input mt-1" step="0.5" min={1} max={100} value={draft.fixedTp} onValueChange={(v) => setDraft({ ...draft, fixedTp: v })} /></label>
             <label className="block"><span className="gv-label">Stop (price move)</span>
-              <input className="gv-input mt-1" type="number" step="0.5" min="1" max="100" value={draft.fixedSl} onChange={(e) => setDraft({ ...draft, fixedSl: Number(e.target.value) })} /></label>
+              <NumericInput className="gv-input mt-1" step="0.5" min={1} max={100} value={draft.fixedSl} onValueChange={(v) => setDraft({ ...draft, fixedSl: v })} /></label>
             <p className="text-xs text-mute sm:col-span-2">At {draft.sizingMode === 'FIXED' ? draft.fixedLot.toFixed(2) : 'your'} lot: a win is about ${(draft.fixedTp * 100 * (draft.sizingMode === 'FIXED' ? draft.fixedLot : 0.01)).toFixed(2)} and a loss about ${(draft.fixedSl * 100 * (draft.sizingMode === 'FIXED' ? draft.fixedLot : 0.01)).toFixed(2)}{draft.sizingMode === 'FIXED' ? '' : ' per 0.01 lot'}, before spread.</p>
           </>
         )}
         {tradesGold && (
           <label className="block"><span className="gv-label">Gold max spread (price, e.g. 0.60)</span>
-            <input className="gv-input mt-1" type="number" step="0.05" min="0.05" max="5" value={draft.maxSpread} onChange={(e) => setDraft({ ...draft, maxSpread: Number(e.target.value) })} /></label>
+            <NumericInput className="gv-input mt-1" step="0.05" min={0.05} max={5} value={draft.maxSpread} onValueChange={(v) => setDraft({ ...draft, maxSpread: v })} /></label>
         )}
         {tradesBtc && (
           <label className="block"><span className="gv-label">Bitcoin max spread (price, e.g. 40)</span>
-            <input className="gv-input mt-1" type="number" step="1" min="1" max="500" value={draft.btcMaxSpread} onChange={(e) => setDraft({ ...draft, btcMaxSpread: Number(e.target.value) })} /></label>
+            <NumericInput className="gv-input mt-1" step="1" min={1} max={500} value={draft.btcMaxSpread} onValueChange={(v) => setDraft({ ...draft, btcMaxSpread: v })} /></label>
         )}
         <div className="flex items-end gap-2 sm:col-span-2">
           <button type="submit" disabled={busy} className="gv-btn gv-btn-primary h-10 flex-1 text-[13px]">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Save</button>

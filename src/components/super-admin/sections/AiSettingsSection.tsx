@@ -1,4 +1,5 @@
 'use client';
+import { NumericInput } from '@/components/ui/NumericInput';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, PlugZap } from 'lucide-react';
@@ -250,18 +251,18 @@ export function AiSettingsSection() {
           <div className="mt-4 grid gap-4 sm:grid-cols-3">
             <div>
               <label htmlFor="ai-limit" className="gv-label">Requests per member per day</label>
-              <input id="ai-limit" type="number" min={1} max={10000} className="gv-input gv-num" value={config.dailyRequestLimitPerUser}
-                onChange={(e) => setConfig({ ...config, dailyRequestLimitPerUser: Number(e.target.value) })} />
+              <NumericInput id="ai-limit" min={1} max={10000} inputMode="numeric" className="gv-input gv-num" value={config.dailyRequestLimitPerUser}
+                onValueChange={(v) => setConfig({ ...config, dailyRequestLimitPerUser: v })} />
             </div>
             <div>
               <label htmlFor="ai-temp" className="gv-label">Temperature</label>
-              <input id="ai-temp" type="number" step={0.05} min={0} max={1.5} className="gv-input gv-num" value={config.temperature}
-                onChange={(e) => setConfig({ ...config, temperature: Number(e.target.value) })} />
+              <NumericInput id="ai-temp" step={0.05} min={0} max={1.5} className="gv-input gv-num" value={config.temperature}
+                onValueChange={(v) => setConfig({ ...config, temperature: v })} />
             </div>
             <div>
               <label htmlFor="ai-timeout" className="gv-label">Timeout (seconds)</label>
-              <input id="ai-timeout" type="number" min={3} max={60} className="gv-input gv-num" value={Math.round(config.timeoutMs / 1000)}
-                onChange={(e) => setConfig({ ...config, timeoutMs: Number(e.target.value) * 1000 })} />
+              <NumericInput id="ai-timeout" min={3} max={60} inputMode="numeric" className="gv-input gv-num" value={Math.round(config.timeoutMs / 1000)}
+                onValueChange={(v) => setConfig({ ...config, timeoutMs: v * 1000 })} />
             </div>
           </div>
         </section>

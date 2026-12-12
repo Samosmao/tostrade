@@ -1,4 +1,5 @@
 'use client';
+import { NumericInput } from '@/components/ui/NumericInput';
 
 import React, { useState } from 'react';
 import { Play, TrendingUp } from 'lucide-react';
@@ -83,14 +84,13 @@ export function BacktestView() {
               <option key={tf} value={tf}>{tf}</option>
             ))}
           </select>
-          <input
+          <NumericInput
             aria-label="Risk percent"
-            type="number"
             min={0.1}
             max={5}
             step={0.1}
             value={riskPct}
-            onChange={(e) => setRiskPct(Number(e.target.value))}
+            onValueChange={setRiskPct}
             className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
           />
           <button

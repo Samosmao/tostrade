@@ -1,4 +1,5 @@
 'use client';
+import { NumericInput } from '@/components/ui/NumericInput';
 
 import React, { useEffect, useRef, useState } from 'react';
 import { X, RotateCcw, Save, Trash2, Check, Layers } from 'lucide-react';
@@ -160,19 +161,13 @@ export function IndicatorsModal({ open, onClose }: IndicatorsModalProps) {
                     className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-400"
                   >
                     <span className="capitalize">{paramKey}:</span>
-                    <input
-                      type="number"
+                    <NumericInput
                       value={paramVal}
                       min={1}
                       max={500}
                       step={paramKey.toLowerCase().includes('mult') || paramKey.toLowerCase().includes('std') ? 0.5 : 1}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        if (Number.isFinite(val) && val > 0) {
-                          updateIndicatorConfig(ind.id, {
-                            params: { ...ind.params, [paramKey]: val },
-                          });
-                        }
+                      onValueChange={(val) => {
+                        if (val > 0) updateIndicatorConfig(ind.id, { params: { ...ind.params, [paramKey]: val } });
                       }}
                       className="w-14 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-xs"
                     />
