@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Loader2, RefreshCw } from 'lucide-react';
+import { BookOpen, Calendar, Loader2, RefreshCw, X } from 'lucide-react';
 import { OpenPositions } from './OpenPositions';
 
 interface Row {
@@ -21,12 +21,16 @@ interface Row {
   test: boolean;
 }
 interface Summary { closed: number; wins: number; losses: number; winRate: number | null; net: number; today: number; profitFactor: number | null; open: number; pending: number }
-interface Data { linked: boolean; rows: Row[]; summary: Summary; error?: string }
+interface Data { linked: boolean; isCent?: boolean; currency?: string; rows: Row[]; summary: Summary; totalSummary?: Summary; error?: string }
 
-const PERIODS: Array<[number, string]> = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
+type PeriodKey = 'all' | '1' | '7' | '30';
+const PERIODS: Array<[PeriodKey, string]> = [['all', 'Total'], ['1', 'Today'], ['7', '7 days'], ['30', '30 days']];
 const RESULT: Record<string, [string, string]> = { TP: ['TP', 'gv-chip-up'], SL: ['SL', 'gv-chip-down'], BE: ['Entry', 'gv-chip-mute'], MANUAL: ['Closed', 'gv-chip-mute'] };
 
-const money = (v: number) => `${v >= 0 ? '+' : '−'}$${Math.abs(v).toFixed(2)}`;
+const formatMoney = (v: number, isCent = false) =>
+  isCent
+    ? `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(0)} USC`
+    : `${v >= 0 ? '+' : '−'}$${Math.abs(v).toFixed(2)}`;
 const px = (v: number | null) => (v == null ? '—' : v.toFixed(2));
 const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 const dayLabel = (ms: number) => {
@@ -41,9 +45,10 @@ const held = (r: Row) => {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 };
 
-/** Auto trade history from the member's Exness account, laid out like the MT5 history tab. */
+/** Auto trade history from the member's Exness account, with Calendar day filter & Total P/L. */
 export function JournalView() {
-  const [days, setDays] = useState(7);
+  const [period, setPeriod] = useState<PeriodKey>('all');
+  const [selectedDay, setSelectedDay] = useState<string>('');
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -51,7 +56,8 @@ export function JournalView() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/autotrade/journal?days=${days}`, { cache: 'no-store' });
+      const qs = selectedDay ? `day=${encodeURIComponent(selectedDay)}` : `days=${period}`;
+      const res = await fetch(`/api/autotrade/journal?${qs}`, { cache: 'no-store' });
       const json = (await res.json().catch(() => null)) as Data | null;
       if (res.ok && json) { setData(json); setError(''); } else setError(json?.error ?? 'Could not load the journal.');
     } catch {
@@ -59,11 +65,11 @@ export function JournalView() {
     } finally {
       setLoading(false);
     }
-  }, [days]);
-  useEffect(() => { void load(); }, [load]);
+  }, [period, selectedDay]);
+  useEffect(() => { const id = requestAnimationFrame(() => void load()); return () => cancelAnimationFrame(id); }, [load]);
 
   const groups = useMemo(() => {
-    const rows = (data?.rows ?? []).filter((r) => days !== 1 || new Date(r.closeTime ?? r.openTime).toDateString() === new Date().toDateString());
+    const rows = data?.rows ?? [];
     const out: Array<{ day: string; rows: Row[]; net: number }> = [];
     for (const r of rows) {
       const day = dayLabel(r.closeTime ?? r.openTime);
@@ -73,12 +79,22 @@ export function JournalView() {
       if (r.profit != null && !r.test) g.net += r.profit;
     }
     return out;
-  }, [data, days]);
+  }, [data]);
 
+  const isCent = Boolean(data?.isCent);
   const s = data?.summary;
+  const t = data?.totalSummary ?? s;
+  const periodTitle = selectedDay
+    ? selectedDay
+    : period === 'all'
+      ? 'Total P/L'
+      : period === '1'
+        ? 'Today P/L'
+        : `${period}d P/L`;
+
   const stats: Array<[string, string, string?]> = [
-    ['Net P/L', s && s.closed ? money(s.net) : '—', s && s.net < 0 ? 'text-down' : 'text-up'],
-    ['Today', s && s.closed ? money(s.today) : '—', s && s.today < 0 ? 'text-down' : 'text-up'],
+    [periodTitle, s && s.closed ? formatMoney(s.net, isCent) : '—', s && s.net < 0 ? 'text-down' : 'text-up'],
+    ['Total (All)', t && t.closed ? formatMoney(t.net, isCent) : '—', t && t.net < 0 ? 'text-down' : 'text-up'],
     ['Win rate', s?.winRate != null ? `${s.winRate}%` : '—'],
     ['Trades', s ? `${s.closed}${s.closed ? ` · ${s.wins}W ${s.losses}L` : ''}` : '—'],
   ];
@@ -95,11 +111,46 @@ export function JournalView() {
 
       <OpenPositions onClosed={() => void load()} />
 
-      <div role="group" aria-label="Period" className="flex gap-1.5">
-        {PERIODS.map(([d, label]) => (
-          <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}
-            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${days === d ? 'border-brand/50 bg-brand/15 text-brand' : 'border-line text-mute hover:text-ink'}`}>{label}</button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="Period" className="flex flex-wrap gap-1.5">
+          {PERIODS.map(([key, label]) => {
+            const active = !selectedDay && period === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => { setSelectedDay(''); setPeriod(key); }}
+                className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${active ? 'border-brand/50 bg-brand/15 text-brand' : 'border-line text-mute hover:text-ink'}`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <label className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${selectedDay ? 'border-brand/50 bg-brand/15 text-brand' : 'border-line bg-raised text-mute'}`}>
+            <Calendar className="h-3.5 w-3.5 shrink-0" />
+            <input
+              type="date"
+              aria-label="Filter by date"
+              value={selectedDay}
+              onChange={(e) => setSelectedDay(e.target.value)}
+              className="bg-transparent text-xs text-ink outline-none [color-scheme:dark]"
+            />
+          </label>
+          {selectedDay && (
+            <button
+              type="button"
+              onClick={() => setSelectedDay('')}
+              aria-label="Clear date"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line text-mute hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -122,14 +173,14 @@ export function JournalView() {
       ) : !data?.linked ? (
         <Empty text="Link your Exness account in Settings to start auto trading." />
       ) : groups.length === 0 ? (
-        <Empty text="No trades in this period." />
+        <Empty text={selectedDay ? `No trades on ${selectedDay}.` : 'No trades in this period.'} />
       ) : (
         <div className="gv-card overflow-hidden">
           {groups.map((g) => (
             <div key={g.day}>
               <div className="flex items-center justify-between border-b border-line bg-raised/70 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-mute">
                 <span>{g.day}</span>
-                <span className={`gv-num font-mono normal-case tracking-normal ${g.net < 0 ? 'text-down' : 'text-up'}`}>{money(g.net)}</span>
+                <span className={`gv-num font-mono normal-case tracking-normal ${g.net < 0 ? 'text-down' : 'text-up'}`}>{formatMoney(g.net, isCent)}</span>
               </div>
               <ul className="divide-y divide-line">
                 {g.rows.map((r) => (
@@ -144,7 +195,7 @@ export function JournalView() {
                         <p className="gv-num mt-0.5 font-mono text-xs text-mute">{px(r.openPrice)} → {r.status === 'OPEN' ? 'open' : px(r.closePrice)}</p>
                       </div>
                       <div className="shrink-0 text-right">
-                        <p className={`gv-num font-mono text-sm font-semibold ${r.profit == null ? 'text-mute' : r.profit >= 0 ? 'text-up' : 'text-down'}`}>{r.profit == null ? (r.status === 'OPEN' ? 'open' : '…') : money(r.profit)}</p>
+                        <p className={`gv-num font-mono text-sm font-semibold ${r.profit == null ? 'text-mute' : r.profit >= 0 ? 'text-up' : 'text-down'}`}>{r.profit == null ? (r.status === 'OPEN' ? 'open' : '…') : formatMoney(r.profit, isCent)}</p>
                         {r.result && <span className={`gv-chip mt-1 ${RESULT[r.result]![1]}`}>{RESULT[r.result]![0]}</span>}
                       </div>
                     </div>
